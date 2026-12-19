@@ -1,0 +1,12 @@
+preview:
+    bun run serve.ts
+
+build:
+    bun run build.ts
+
+check:
+    bun fmt --check src build.ts serve.ts
+    bun lint --max-warnings=0 src build.ts serve.ts
+    bun check
+    bun test
+    bun run build.ts

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" shape-rendering="crispEdges">
+  <title>Pantry jam jar</title>
+  <!-- Glass and preserves -->
+  <path fill="#382029" d="M4 5h12v3h1v1h1v9h-1v1h-1v1H4v-1H3v-1H2V9h1V8h1z"/>
+  <path fill="#ffd6a2" d="M5 6h10v2h1v1h1v9h-1v1H4v-1H3V9h1V8h1z"/>
+  <path fill="#ae2836" d="M5 8h10v1h1v1h1v7h-1v1H4v-1H3v-7h1V9h1z"/>
+  <path fill="#ed4939" d="M5 8h9v1h1v1h1v6h-1v1H4v-1H3v-6h1V9h1z"/>
+  <path fill="#ff8045" d="M5 8h7v1H5v7H4v-1H3v-5h1V9h1z"/>
+  <path fill="#fffbe7" d="M5 8h2v1H5zm-1 1h1v3H4zm0 4h1v1H4z"/>
+  <path fill="#ff9066" d="M16 11h1v4h-1zM4 17h2v1H4z"/>
+  <!-- Paper label -->
+  <path fill="#ffce91" d="M6 10h8v7H6z"/>
+  <path fill="#fff5d5" d="M7 10h6v1h1v5H6v-5h1z"/>
+  <path fill="#cc3036" d="M8 11h1v1h2v-1h1v1h1v1h-1v1h-1v1H9v-1H8v-1H7v-1h1z"/>
+  <!-- Gingham cap -->
+  <path fill="#382029" d="M4 0h12v1h1v2h1v1h1v3h-3v1h-2V7h-2v1H8V7H6v1H4V7H1V4h1V3h1V1h1z"/>
+  <path fill="#fff3cd" d="M4 1h12v2h1v1h1v2h-3v1h-1V6h-3v1H9V6H6v1H5V6H2V4h1V3h1z"/>
+  <path fill="#e84437" d="M4 1h2v2H4zm4 0h2v2H8zm4 0h2v2h-2zM2 4h2v2H2zm4-1h2v2H6zm4 0h2v2h-2zm4 0h2v2h-2zM4 5h2v1H4zm4 0h2v1H8zm4 0h2v1h-2zm4-1h2v2h-2z"/>
+  <path fill="#b92c37" d="M4 3h12v1H4z" opacity=".48"/>
+</svg>
