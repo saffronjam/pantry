@@ -238,6 +238,90 @@ try {
       () => document.querySelector(".thumb.video img")?.naturalWidth > 0,
     );
   await shot("home");
+  await p.setViewportSize({ width: 2200, height: 940 });
+  const wide = await btn("Open alpine.jpg").boundingBox();
+  await shot("wide-grid");
+  await click("Switch to dark mode");
+  await p.mouse.move(wide.x + 50, wide.y + 45);
+  await p.mouse.down();
+  await p.mouse.move(wide.x + 165, wide.y + 95, { steps: 5 });
+  const ghost = p.locator(".drag-preview");
+  await ghost.waitFor();
+  await p.waitForFunction(
+    () => document.querySelector(".drag-preview img")?.naturalWidth > 0,
+  );
+  assert.equal(await ghost.locator(".dots").count(), 0);
+  assert.deepEqual(await btn("Open alpine.jpg").boundingBox(), wide);
+  const original = await p.locator("article[data-dragging]").evaluate((el) => {
+    const css = getComputedStyle(el);
+    return [css.filter, Number(css.opacity)];
+  });
+  assert.equal(original[0], "grayscale(1)");
+  assert(original[1] < 0.5);
+  await shot("image-drag");
+  await p.mouse.up();
+  await ghost.waitFor({ state: "detached" });
+  assert.equal(await p.locator(".preview").count(), 0);
+  await click("Actions for alpine.jpg");
+  await p.getByRole("menuitem", { name: "Copy to…" }).click();
+  const picker = p.getByRole("dialog");
+  await picker.getByRole("button", { name: "Music", exact: true }).waitFor();
+  await shot("picker");
+  assert.deepEqual(
+    {
+      compact: wide.width < 250,
+      nativeSelects: await picker.locator("select").count(),
+      folderBrowser: await picker
+        .getByRole("navigation", { name: "Destination" })
+        .count(),
+    },
+    { compact: true, nativeSelects: 0, folderBrowser: 1 },
+  );
+  assert(await btn("Copy here").isDisabled());
+  const choose = (folder) =>
+    picker.getByRole("button", { name: folder, exact: true }).click();
+  await choose("Photos");
+  await choose(folder);
+  await picker.getByText("No subfolders").waitFor();
+  await p.setViewportSize({ width: 390, height: 810 });
+  await shot("picker-mobile");
+  assert(
+    await picker
+      .locator(".picker-crumbs")
+      .evaluate((el) => el.clientWidth === el.scrollWidth),
+  );
+  assert(await picker.evaluate((el) => el.clientWidth === el.scrollWidth));
+  await choose("Media");
+  await choose("Projects");
+  await picker.getByText("No subfolders").waitFor();
+  await click("New destination folder");
+  await picker.getByLabel("Folder name").fill("Selected");
+  await choose("Create folder");
+  await picker.getByText("Selected", { exact: true }).waitFor();
+  await click("Change destination name");
+  await picker.getByLabel("Destination name", { exact: true }).fill("copy.jpg");
+  await click("Save name");
+  await click("Copy here");
+  await btn("Dismiss copy.jpg").waitFor();
+  assert.deepEqual(
+    readFileSync(dir + "/media/Projects/Selected/copy.jpg"),
+    readFileSync(dir + "/media/alpine.jpg"),
+  );
+  await p.setViewportSize({ width: 1344, height: 824 });
+  await click("My files");
+  await click("Actions for Projects");
+  await p.getByRole("menuitem", { name: "Move to…" }).click();
+  assert(
+    await picker
+      .getByRole("button", { name: "Projects", exact: true })
+      .isDisabled(),
+  );
+  await click("Cancel");
+  console.log(
+    "Destination picker, nested browse, new folder, copy as and self-move guard passed",
+  );
+  await click("Switch to light mode");
+  await p.setViewportSize({ width: 1344, height: 824 });
   await click("List view");
   await p.route(
     "**/api/v1/files?*",
@@ -267,7 +351,10 @@ try {
   await click("Grid view");
   await p.locator(".collection .count").filter({ hasText: "251" }).waitFor();
   assert.equal(await p.locator(".collection h2 button").count(), 0);
-  await p.locator(".file-card .entry").first().click();
+  await p.locator(".file-card .entry").nth(39).scrollIntoViewIfNeeded();
+  const scrollY = await p.locator("main.browse").evaluate((el) => el.scrollTop);
+  assert(scrollY > 0);
+  await p.locator(".file-card .entry").nth(39).click();
   await p.waitForSelector(".code-frame");
   await p.context().route(
     "**/api/v1/content?*",
@@ -304,7 +391,20 @@ try {
   await p.waitForFunction(
     () => document.querySelector('[aria-label="Page number"]')?.value === "3",
   );
+  await click("Next file");
+  assert.equal(await p.locator(".preview .theme-toggle").count(), 0);
+  const here = p.url();
+  await p.goBack();
+  await p.locator(".preview").waitFor({ state: "detached" });
+  assert.equal(p.url(), here);
+  assert.equal(
+    await p.locator("main.browse").evaluate((el) => el.scrollTop),
+    scrollY,
+  );
+  await p.goForward();
+  await btn("Close preview").waitFor();
   await click("Close preview");
+  await p.locator(".preview").waitFor({ state: "detached" });
   await p.goBack();
   await btn("Open " + folder).waitFor();
   await p.goForward();
@@ -370,6 +470,21 @@ try {
     await p.waitForSelector(selector, { state: "attached" });
     if (["video", "audio"].includes(selector)) {
       await p.waitForFunction(
+        (sel) => document.querySelector(".preview " + sel)?.readyState >= 1,
+        selector,
+      );
+      assert.deepEqual(
+        await p
+          .locator(".preview " + selector)
+          .evaluate((el) => [el.autoplay, el.paused, el.currentTime]),
+        [false, true, 0],
+      );
+      const stage = await p.locator(".preview .view-content").boundingBox();
+      const bar = await p.locator(".preview .transport").boundingBox();
+      assert(Math.abs(stage.x + stage.width / 2 - bar.x - bar.width / 2) < 2);
+      assert(stage.y + stage.height - bar.y - bar.height < 45);
+      await click("Play");
+      await p.waitForFunction(
         (sel) => document.querySelector(".preview " + sel)?.currentTime > 0.1,
         selector,
       );
@@ -417,11 +532,18 @@ try {
   await shot("storage");
   await click("Close");
   await click("Open Projects");
+  // The previous folder's video stays visible while Projects loads.
+  const poster = btn("Open Trail.mkv").locator(".thumb.video img");
+  await poster.waitFor();
   await p.waitForFunction(
     () => document.querySelector(".thumb.video img")?.naturalWidth > 0,
   );
-  const thumb = await p.locator(".thumb.video img").getAttribute("src");
+  const thumb = await poster.getAttribute("src");
   assert(thumb.includes("/thumbnail?"));
+  assert.equal(
+    new URL(thumb, url).searchParams.get("path"),
+    "media/Projects/Trail.mkv",
+  );
   const image = await p.request.get(url + thumb);
   assert.equal(image.status(), 200);
   assert((await image.body()).length < 100000);
@@ -557,7 +679,44 @@ try {
     assert(toast.y + toast.height < bar.y);
   }
   await shot("selection");
-  await btn("Open notes.txt").dragTo(btn("Open Archive"));
+  await click("Copy selection");
+  await choose("On disk");
+  await choose("Nested");
+  await choose("Empty");
+  await picker.getByText("No subfolders").waitFor();
+  await shot("multi-picker");
+  await click("Cancel");
+  const sourceCard = btn("Open notes.txt");
+  const archive = await btn("Open Archive").boundingBox();
+  const startDrag = async () => {
+    await p.mouse.move(first.x + 45, y);
+    await p.mouse.down();
+    await p.mouse.move(first.x + 70, y - 16, { steps: 4 });
+    await p.waitForSelector(".drag-preview", { timeout: 1500 });
+  };
+  await startDrag();
+  const held = p.locator(".drag-preview");
+  assert.equal(await held.locator(".dots").count(), 0);
+  assert.equal(await p.locator("article[data-dragging]").count(), 2);
+  assert.deepEqual(await sourceCard.boundingBox(), first);
+  await p.keyboard.press("Escape");
+  await p.mouse.up();
+  assert.equal(await held.count(), 0);
+  assert.equal(await p.locator("article[data-dragging]").count(), 0);
+  await startDrag();
+  await p.mouse.move(
+    archive.x + archive.width / 2,
+    archive.y + archive.height / 2,
+    { steps: 9 },
+  );
+  await p.waitForFunction(
+    () =>
+      Number(
+        getComputedStyle(document.querySelector(".drag-preview")).opacity,
+      ) < 0.4,
+  );
+  await shot("folder-hover");
+  await p.mouse.up();
   await btn("Open invoice.txt").waitFor({ state: "detached" });
   await click("Open Archive");
   await btn("Open invoice.txt").waitFor();
@@ -595,6 +754,25 @@ try {
   assert.equal(copied?.status, "done");
   assert.equal(copied.size, "folder drop".length);
   assert.equal(copied.offset, copied.size);
+  await click("My files");
+  await btn("Open Bakery.json").waitFor();
+  await click("Open Documents");
+  await click("Open Archive");
+  await btn("Open notes.txt").click({ modifiers: ["Control"] });
+  await btn("Open invoice.txt").click({ modifiers: ["Control"] });
+  await btn("Open invoice.txt").click({ button: "right" });
+  await menuItem("Move to…").click();
+  await click("Up one level");
+  await choose("Duplicate");
+  await choose("Nested");
+  await choose("Empty");
+  await picker.getByText("No subfolders").waitFor();
+  await click("Move here");
+  await p.getByText("This folder is empty").waitFor();
+  for (const name of ["invoice.txt", "notes.txt"]) {
+    assert(!existsSync(dir + "/media/Documents/Archive/" + name));
+    assert(existsSync(dir + "/media/Documents/Duplicate/Nested/Empty/" + name));
+  }
   await click("My files");
   await btn("Open Bakery.json").waitFor();
   const payload = Buffer.alloc(10 * 1024 * 1024, 65);
@@ -653,6 +831,10 @@ try {
   );
   await click("Settings");
   await p.getByRole("menuitem", { name: "Account settings" }).click();
+  assert.equal(await btn("Rename passkey Desktop").locator("svg").count(), 1);
+  assert.equal(await btn("Remove passkey Desktop").locator("svg").count(), 1);
+  assert(await btn("Remove passkey Desktop").isDisabled());
+  await shot("passkeys");
   await click("Manage users");
   await p.getByLabel("New username").fill("reader");
   await click("Create account");
@@ -702,8 +884,10 @@ try {
   );
   await click("Close");
   await p.setViewportSize({ width: 390, height: 840 });
+  await click("Navigation");
+  await p.locator(".drawer .theme-toggle").click();
+  await p.keyboard.press("Escape");
   await click("Open Bakery.json");
-  await click("Switch to dark mode");
   await p.waitForSelector(".tree-line");
   await shot("mobile");
   await click("Close preview");

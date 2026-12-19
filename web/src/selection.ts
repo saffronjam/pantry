@@ -1,10 +1,4 @@
-import {
-  useRef,
-  useState,
-  type MouseEvent,
-  type DragEvent,
-  type PointerEvent,
-} from "react";
+import { useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import type { Entry } from "./files";
 
 export type UploadTree = {
@@ -55,7 +49,6 @@ export async function droppedTree(data: DataTransfer): Promise<UploadTree> {
   return result;
 }
 
-const internal = "application/x-pantry-selection";
 type Point = { x: number; y: number };
 type Rectangle = { left: number; top: number; width: number; height: number };
 type Origin = Point & { base: string[]; pointer: number };
@@ -66,7 +59,6 @@ export function useSelection(items: Entry[]) {
   const [context, setContext] = useState<string>();
   const start = useRef<Origin>(undefined);
   const anchor = useRef<string>(undefined);
-  const dragging = useRef<Entry[]>([]);
   const selected = items.filter((item) => ids.includes(item.id));
   const clear = () => {
     setIds([]);
@@ -143,19 +135,6 @@ export function useSelection(items: Entry[]) {
     start.current = undefined;
     setBox(undefined);
   }
-  function drag(e: DragEvent, item: Entry) {
-    const group = ids.includes(item.id) ? selected : [item];
-    dragging.current = group;
-    setIds(group.map((i) => i.id));
-    e.dataTransfer.effectAllowed = "copyMove";
-    e.dataTransfer.setData(internal, String(group.length));
-  }
-  function endDrag() {
-    dragging.current = [];
-  }
-  function dragged(e: DragEvent) {
-    return e.dataTransfer.types.includes(internal) ? dragging.current : [];
-  }
   const area = {
     onPointerDown: pointerDown,
     onPointerMove: pointerMove,
@@ -171,9 +150,6 @@ export function useSelection(items: Entry[]) {
     selected,
     context: items.find((i) => i.id === context),
     clear,
-    drag,
-    dragged,
-    endDrag,
     all: () => setIds(items.map((i) => i.id)),
   };
 }

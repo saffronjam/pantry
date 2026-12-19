@@ -1,3 +1,4 @@
+import { Pencil, Trash } from "pixelarticons/react";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   api,
@@ -423,10 +424,12 @@ export function Account({
           <>
             <h3>{me.name} · Passkeys</h3>
             {me.credentials.map((k) => (
-              <div className="grant" key={k.id}>
-                <span>{k.label}</span>
+              <div className="flex items-center gap-1" key={k.id}>
+                <span className="grow">{k.label}</span>
                 <button
-                  className="plain"
+                  className="tool"
+                  aria-label={"Rename passkey " + k.label}
+                  title="Rename passkey"
                   onClick={() => {
                     const name = prompt("Passkey name", k.label);
                     if (name)
@@ -435,10 +438,16 @@ export function Account({
                       );
                   }}
                 >
-                  Rename
+                  <Pencil width={17} height={17} />
                 </button>
                 <button
-                  className="plain"
+                  className="tool passkey-remove"
+                  aria-label={"Remove passkey " + k.label}
+                  title={
+                    me.credentials.length === 1
+                      ? "Add another passkey before removing this one"
+                      : "Remove passkey"
+                  }
                   disabled={me.credentials.length === 1}
                   onClick={() =>
                     void perform(() =>
@@ -446,7 +455,7 @@ export function Account({
                     )
                   }
                 >
-                  Remove
+                  <Trash width={17} height={17} />
                 </button>
               </div>
             ))}

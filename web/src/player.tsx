@@ -106,7 +106,7 @@ export function Player({
     ref: (el: HTMLMediaElement | null) => {
       media.current = el;
     },
-    autoPlay: true,
+    preload: "metadata",
     src: item.src,
     onError,
     onPlay: () => {
@@ -189,13 +189,13 @@ export function Player({
           onDoubleClick={fullscreen}
         />
       ) : (
-        <>
+        <div className="now-playing">
           <RecordArt />
           <p title={item.name} className="truncate font-semibold">
             {item.name}
           </p>
           <audio {...events} />
-        </>
+        </div>
       )}
       {waiting && (
         <div className="buffer">

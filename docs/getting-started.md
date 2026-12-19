@@ -25,6 +25,7 @@ Folder URLs work with bookmarks, reload and browser history. Use **Ctrl K** to s
 
 - Right-click empty space to upload files or a folder, or to create a folder. Right-click an item for the same actions as **…**.
 - Drag a rectangle around items, use **Ctrl** or **⌘** to toggle individual items, or **Shift** to select a range. **Ctrl A** selects the current page. Right-click the selection for group actions.
+- Choose **Copy to…** or **Move to…**, open a destination folder and select **Copy here** or **Move here**. Use the folder-plus button to create a folder there. For one item, the pencil lets you change its name.
 - Drop files or folders from your computer onto a writable folder. Folder drops preserve the hierarchy, including empty folders when supported by the browser. Pantry refuses to overwrite an existing destination.
 - Drag a selection onto a folder to move it. Hold **Ctrl** or **Alt** to copy. Dragging between locations or from a read-only source always copies.
 - Open **Transfers** for progress on uploads and server copies. Pause and resume an upload in the same tab, or pick the original file to resume after a reload.

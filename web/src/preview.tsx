@@ -1,7 +1,6 @@
 import { Player, RecordArt } from "./player";
 import { Loading } from "./loading";
 import { Starred } from "./art";
-import { ThemeButton } from "./controls";
 import { lazy, Suspense, useState, useRef, useEffect } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -181,8 +180,6 @@ export function Preview({
   quick,
   inspect,
   item,
-  dark,
-  toggleTheme,
   onClose,
   toggleStar,
   change,
@@ -190,8 +187,6 @@ export function Preview({
   total,
 }: {
   item: Entry;
-  dark: boolean;
-  toggleTheme: () => void;
   onClose: () => void;
   toggleStar: () => void;
   change: (direction: number) => void;
@@ -234,7 +229,6 @@ export function Preview({
               {formatSize(item.size)}
             </span>
             <div className="ml-auto flex items-center gap-1">
-              <ThemeButton dark={dark} toggle={toggleTheme} />
               <button
                 className="tool"
                 aria-label={item.starred ? "Remove star" : "Add star"}

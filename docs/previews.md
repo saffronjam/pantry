@@ -2,7 +2,7 @@
 
 <img align="right" src="images/json.png" width="235" alt="A JSON tree in Pantry's dark theme on a phone">
 
-Open a file, use the arrows to switch files and press **Esc** to close. The preview follows the app's theme.
+Open a file, use the arrows to switch files and press **Esc** or use browser **Back** to close. Switching files keeps a single entry in browser history. The preview follows the app's theme.
 
 ## Structured data
 
@@ -17,7 +17,7 @@ CSV, TSV and JSON Lines open as tables. The first delimited record provides the 
 - **Source and logs** — Syntax highlighting works on small pages of text. Logs open at the tail.
 - **PDF** — Move through pages rendered on demand. The viewer requests byte ranges from the server.
 - **Photos** — Images over 8 MiB prompt before loading the original.
-- **Music and video** — Use Pantry’s controls to play, seek, adjust volume or change speed. Videos also support fullscreen. Browser codec support determines playback, even when the server can generate a thumbnail.
+- **Music and video** — Audio and video open paused. Use the controls at the bottom to play, seek, adjust volume or change speed. Videos also support fullscreen. Browser codec support determines playback, even when the server can generate a thumbnail.
 - **Binary files** — Inspect a page of bytes in hexadecimal or download the original.
 
 The illustrations here and in the README use the [prototype's sample media](../mock/README.md#sample-media).

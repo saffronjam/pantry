@@ -1,8 +1,9 @@
+import { Upload, Copy, Pause, Play, Check, Close } from "pixelarticons/react";
+import { Loading } from "./loading";
 import type { UploadTree } from "./selection";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { api, request, expired, base, describe, type Me } from "./api";
-import { formatSize, type Entry } from "./files";
-import { Modal } from "./controls";
+import { api, request, expired, base, describe } from "./api";
+import { formatSize } from "./files";
 type Job = {
   id: string;
   source: string;
@@ -12,76 +13,6 @@ type Job = {
   status: string;
   version: string;
 };
-export type Destination = {
-  group?: Entry[];
-  item: Entry;
-  mode: "copy" | "move";
-};
-export function ChooseDestination({
-  job,
-  me,
-  close,
-  submit,
-}: {
-  job: Destination;
-  me: Me;
-  close: () => void;
-  submit: (dest: string) => void;
-}) {
-  const options = me.locations.filter(
-    (r) =>
-      r.access === "write" &&
-      (job.mode === "copy" || r.id === job.item.parent.split("/")[0]),
-  );
-  const [root, setRoot] = useState(options[0]?.id);
-  const [path, setPath] = useState(job.group ? "" : job.item.name);
-  return (
-    <Modal title={job.mode === "copy" ? "Copy to" : "Move to"} close={close}>
-      {root ? (
-        <form
-          className="account-panel"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit(path ? root + "/" + path : root);
-          }}
-        >
-          <label>
-            Location
-            <select value={root} onChange={(e) => setRoot(e.target.value)}>
-              {options.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {job.group ? "Destination folder" : "Destination including name"}
-            <input
-              required={!job.group}
-              value={path}
-              onChange={(e) => setPath(e.target.value)}
-            />
-          </label>
-          <p className="muted">
-            {job.group
-              ? "Leave blank to use the location root."
-              : "Use an existing folder, for example Photos/Summer/" +
-                job.item.name}
-          </p>
-          <button className="primary">
-            {job.mode === "copy" ? "Copy" : "Move"}
-          </button>
-        </form>
-      ) : (
-        <p>No writable location.</p>
-      )}
-    </Modal>
-  );
-}
-
-import { Upload, Copy, Pause, Play, Check, Close } from "pixelarticons/react";
-import { Loading } from "./loading";
 
 // Fetch only reports completed chunks. Show actual browser upload events between acknowledgements.
 function sendChunk(

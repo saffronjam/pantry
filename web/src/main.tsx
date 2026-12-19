@@ -1,3 +1,4 @@
+import { useItemDrag } from "./drag";
 import * as Context from "@radix-ui/react-context-menu";
 import { useSelection, droppedTree, fileTree } from "./selection";
 import type { DragEvent } from "react";
@@ -5,7 +6,8 @@ import { currentRoute, routePath } from "./routes";
 import { useDelayed } from "./loading";
 import { Gate, Account } from "./account";
 import { api, ceremony, describe, type Me } from "./api";
-import { ChooseDestination, useTransfers, type Destination } from "./transfers";
+import { useTransfers } from "./transfers";
+import { ChooseDestination, type Destination } from "./destination";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -91,8 +93,17 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   );
   const [drawer, setDrawer] = useState(false);
   const [about, setAbout] = useState(false);
-  const [quick, setQuick] = useState(false);
-  const [preview, setPreview] = useState("");
+  const [quick, setQuick] = useState<boolean>(() => !!history.state?.quick);
+  const [preview, setPreview] = useState<string>(
+    () => history.state?.preview ?? "",
+  );
+  function showPreview(id: string, quickLook = false) {
+    const state = { preview: id, quick: quickLook };
+    if (history.state?.preview) history.replaceState(state, "");
+    else history.pushState(state, "");
+    setQuick(quickLook);
+    setPreview(id);
+  }
   const [dropTarget, setDropTarget] = useState<string>();
   const [storageOpen, setStorageOpen] = useState(false);
   const folderInput = useRef<HTMLInputElement>(null);
@@ -227,10 +238,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
       return;
     }
     if (item.kind === "folder") go(item.id);
-    else {
-      setQuick(false);
-      setPreview(item.id);
-    }
+    else showPreview(item.id);
   }
   async function mutate(action: string, path: string, dest = "") {
     if (action === "delete") await ceremony("verify", me.name);
@@ -332,44 +340,29 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
             : "Restored " + completed.length + " items",
       });
   }
-  function dragInfo(e: DragEvent) {
-    const group = selection.dragged(e);
-    const external = e.dataTransfer.types.includes("Files");
+  const { begin, dragging } = useItemDrag(writable, batch);
+  function uploadTarget(e: DragEvent) {
+    if (!e.dataTransfer.types.includes("Files")) return;
     const folder = (e.target as HTMLElement).closest<HTMLElement>(
       "[data-folder]",
     )?.dataset.folder;
     const dest = folder ?? (readonly ? "" : destination);
-    const allowed =
-      (external || group.length > 0) &&
-      writable(dest) &&
-      !group.some((f) => dest === f.id || dest.startsWith(f.id + "/"));
-    const copy =
-      e.ctrlKey ||
-      e.altKey ||
-      external ||
-      group.some(
-        (f) =>
-          !writable(f.parent) || f.parent.split("/")[0] !== dest.split("/")[0],
-      );
-    return { group, allowed, dest, copy, external };
+    return writable(dest) ? dest : undefined;
   }
   function onDragOver(e: DragEvent) {
     e.preventDefault();
-    const { allowed, dest, copy } = dragInfo(e);
-    e.dataTransfer.dropEffect = allowed ? (copy ? "copy" : "move") : "none";
-    setDropTarget(allowed ? dest : undefined);
+    const dest = uploadTarget(e);
+    e.dataTransfer.dropEffect = dest ? "copy" : "none";
+    setDropTarget(dest);
   }
   function onDrop(e: DragEvent) {
     e.preventDefault();
     setDropTarget(undefined);
-    const { allowed, dest, group, copy, external } = dragInfo(e);
-    selection.endDrag();
-    if (!allowed) return;
-    if (external)
+    const dest = uploadTarget(e);
+    if (dest)
       void droppedTree(e.dataTransfer)
         .then((tree) => transfers.start(tree, dest))
         .catch(error);
-    else void batch(group, copy ? "copy" : "move", dest);
   }
   function actions(item: Entry, context = false) {
     const multi = selected.length > 1 && selected.includes(item);
@@ -494,8 +487,12 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
         search.current?.blur();
       }
     }
-    function back() {
-      go(currentRoute(), false);
+    function back(event: PopStateEvent) {
+      // Preview history stays on the same listing, including its scroll and filters.
+      const next = currentRoute();
+      if (next !== route) go(next, false);
+      setQuick(!!event.state?.quick);
+      setPreview(event.state?.preview ?? "");
     }
     window.addEventListener("popstate", back);
     window.addEventListener("keydown", keys);
@@ -534,21 +531,20 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
         data-selected={selected.includes(item) || undefined}
         data-folder={folder && !item.trash ? item.id : undefined}
         data-drop={(folder && item.id === dropTarget) || undefined}
-        draggable={!item.trash}
-        onDragStart={(e) => selection.drag(e, item)}
-        onDragEnd={() => {
-          setDropTarget(undefined);
-          selection.endDrag();
-        }}
+        data-dragging={dragging.some((f) => f.id === item.id) || undefined}
       >
         <button
           className="entry"
+          onDragStart={(e) => e.preventDefault()}
+          onPointerDown={(e) => {
+            if (!item.trash)
+              begin(e, selected.includes(item) ? selected : [item]);
+          }}
           aria-keyshortcuts={folder ? undefined : "Space"}
           onKeyDown={(e) => {
             if (e.key === " " && !folder && !item.trash) {
               e.preventDefault();
-              setQuick(true);
-              setPreview(item.id);
+              showPreview(item.id, true);
             }
           }}
           onClick={(e) => {
@@ -998,48 +994,54 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
           </Context.Portal>
         </Context.Root>
         {selection.box && <div className="marquee" style={selection.box} />}
-        {selected.length > 0 && !selection.box && !showTransfers && (
-          <div className="selection-bar">
-            <button
-              className="tool"
-              aria-label="Clear selection"
-              onClick={selection.clear}
-            >
-              <Close />
-            </button>
-            <span>{selected.length} selected</span>
-            {where !== "trash" && (
+        {selected.length > 0 &&
+          !selection.box &&
+          !dragging.length &&
+          !showTransfers && (
+            <div className="selection-bar">
               <button
                 className="tool"
-                aria-label="Copy selection"
-                onClick={() =>
-                  setTarget({
-                    item: selected[0],
-                    group: selected,
-                    mode: "copy",
-                  })
-                }
+                aria-label="Clear selection"
+                onClick={selection.clear}
               >
-                <Copy />
+                <Close />
               </button>
-            )}
-            {canEdit && (
-              <button
-                className="tool"
-                aria-label={
-                  where === "trash"
-                    ? "Restore selection"
-                    : "Move selection to trash"
-                }
-                onClick={() =>
-                  void batch(selected, where === "trash" ? "restore" : "trash")
-                }
-              >
-                {where === "trash" ? <Undo /> : <Trash />}
-              </button>
-            )}
-          </div>
-        )}
+              <span>{selected.length} selected</span>
+              {where !== "trash" && (
+                <button
+                  className="tool"
+                  aria-label="Copy selection"
+                  onClick={() =>
+                    setTarget({
+                      item: selected[0],
+                      group: selected.length > 1 ? selected : undefined,
+                      mode: "copy",
+                    })
+                  }
+                >
+                  <Copy />
+                </button>
+              )}
+              {canEdit && (
+                <button
+                  className="tool"
+                  aria-label={
+                    where === "trash"
+                      ? "Restore selection"
+                      : "Move selection to trash"
+                  }
+                  onClick={() =>
+                    void batch(
+                      selected,
+                      where === "trash" ? "restore" : "trash",
+                    )
+                  }
+                >
+                  {where === "trash" ? <Undo /> : <Trash />}
+                </button>
+              )}
+            </div>
+          )}
         {storageOpen && (
           <StorageSummary me={me} close={() => setStorageOpen(false)} />
         )}
@@ -1064,14 +1066,17 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
       {active && (
         <Preview
           quick={quick}
-          inspect={() => setQuick(false)}
+          inspect={() => showPreview(active.id)}
           item={active}
-          dark={dark}
-          toggleTheme={sidebarProps.theme}
-          onClose={() => setPreview("")}
+          onClose={() =>
+            history.state?.preview ? history.back() : setPreview("")
+          }
           toggleStar={() => patch(active.id, { starred: !active.starred })}
           change={(dir) =>
-            setPreview(files[(index + dir + files.length) % files.length].id)
+            showPreview(
+              files[(index + dir + files.length) % files.length].id,
+              quick,
+            )
           }
           index={index}
           total={files.length}
@@ -1084,6 +1089,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
         <ChooseDestination
           me={me}
           job={target}
+          onCreate={reload}
           close={() => setTarget(undefined)}
           submit={(dest) => {
             setTarget(undefined);
