@@ -22,6 +22,8 @@ For video thumbnails, install FFmpeg with the `fd:` input protocol. The browser 
 | `just e2e` | Exercise a temporary server in Chrome with virtual passkeys. Set `CHROME` to override the browser path. Set `PANTRY_TEST_BIN` to run a packaged build with H.264 thumbnails. |
 | `just image` | Build the deployment image locally with Podman. |
 | `just readme` | Regenerate the dark-mode screenshot in `docs/images/hero.png` using Chrome. |
+| `just release-check` | Run `just check`, test the release rules and exercise the packaged image in Chrome. |
+| `just release-notes vX.Y.Z` | Validate a local annotated tag at HEAD and print the GitHub draft body. |
 | `just mock` | Run the [standalone prototype](../mock/README.md) at [127.0.0.1:4173](http://127.0.0.1:4173). |
 
 ## Layout
@@ -34,3 +36,15 @@ For video thumbnails, install FFmpeg with the `fd:` input protocol. The browser 
 The browser test includes a valid 60 MB JSON document and a sparse 3 GiB fixture with a JSON prefix to check the initial byte range. It never uses the development database.
 
 The [README capture](images/capture.mjs) shares the browser test's temporary server and virtual passkey. It uses [sample media](../mock/README.md#sample-media), a fixed clock, sample disk usage and the supplied video poster. The rounded frame and checkered background appear only in the screenshot.
+
+## Releases
+
+The [Release workflow](../.github/workflows/release.yml) runs on version tags. **Run workflow** in GitHub Actions runs the checks without pushing an image or creating a draft. The existing GHCR package needs to grant the repository **Write** under **Manage Actions access**.
+
+1. Review the commits since the last version. Update `api/Cargo.toml`, refresh `Cargo.lock` with `cargo check -p pantry` after `just web`, and match the image version in `deploy/kubernetes/base/deployment.yaml`.
+2. Run `just release-check` on Linux with Chrome, FFmpeg and Podman. For Docker, use `CONTAINER_ENGINE=docker just release-check`. Commit the reviewed changes.
+3. Use `$release-creator` or `git tag -a vX.Y.Z`. Start the message with `Pantry vX.Y.Z`, leave a blank line and write the release notes. Group entries under Security, Added, Changed, Fixed and Build as needed.
+4. Review `just release-notes vX.Y.Z` and push the branch and tag with `git push --atomic origin main refs/tags/vX.Y.Z`. Never move an existing release tag.
+5. Check the [workflow run](https://github.com/saffronjam/pantry/actions/workflows/release.yml) and review the [draft](https://github.com/saffronjam/pantry/releases). The workflow publishes the tested image as `ghcr.io/saffronjam/pantry:X.Y.Z` and records its digest in the run summary. The draft uses the annotation body without the subject.
+
+Publishing the GitHub draft and deploying the image are separate steps. Use the digest from the run summary when pinning a deployment. If the image push succeeded and the draft failed, rerun the failed job to reuse the same tested image.

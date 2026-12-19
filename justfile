@@ -48,3 +48,11 @@ readme: web
 
 image:
     podman build -t pantry:local .
+
+release-notes $tag:
+    @bash scripts/release-notes.sh "$tag"
+
+release-check: check
+    bash tests/release.sh
+    "${CONTAINER_ENGINE:-podman}" build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -t pantry:release .
+    PANTRY_TEST_BIN=tests/container.sh bun run tests/browser.mjs
