@@ -623,7 +623,14 @@ try {
     await p.getByRole("menuitem").allTextContents(),
     contextList,
   );
-  await p.keyboard.press("Escape");
+  await menuItem("File details").click();
+  await p.getByRole("dialog", { name: "File details" }).waitFor();
+  await click("Close");
+  await btn("Open Documents").click({ button: "right" });
+  await menuItem("Folder details").click();
+  await p.getByRole("dialog", { name: "Folder details" }).waitFor();
+  await click("Close");
+  if (await btn("Clear selection").count()) await click("Clear selection");
   await click("Open Documents");
   await p.getByText("This folder is empty").waitFor();
   await p

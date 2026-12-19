@@ -84,6 +84,9 @@ export type PromptState = {
   mode: "new" | "rename" | "info" | "delete";
   item?: Entry;
 };
+function detailsLabel(item?: Entry) {
+  return item?.kind === "folder" ? "Folder details" : "File details";
+}
 export function FileActions({
   context = false,
   batch,
@@ -160,7 +163,7 @@ export function FileActions({
       )}
       <Choice context={context} onClick={modal("info")}>
         <CircleInfo />
-        File details
+        {detailsLabel(entry)}
       </Choice>
       {!readOnly && (
         <>
@@ -281,7 +284,7 @@ export function EntryPrompt({
         {
           new: "New folder",
           rename: "Rename",
-          info: "File details",
+          info: detailsLabel(item),
           delete: "Delete permanently?",
         }[mode]
       }
