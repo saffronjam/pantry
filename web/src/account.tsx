@@ -131,7 +131,8 @@ export function Gate({
                 setKey("");
                 setLabel("");
                 if (mode === "login") {
-                  history.replaceState(null, "", "/");
+                  if (["/setup", "/enroll"].includes(location.pathname))
+                    history.replaceState(null, "", "/");
                   await refresh();
                 } else {
                   setMessage(
@@ -161,7 +162,7 @@ export function Gate({
                 First administrator enrollment key
                 <input
                   type="password"
-                  autoComplete="off"
+                  autoComplete="one-time-code"
                   required
                   value={key}
                   onChange={(e) => setKey(e.target.value)}

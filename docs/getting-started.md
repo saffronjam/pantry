@@ -21,8 +21,18 @@ Changing access signs that user out. Sessions expire after 24 hours of inactivit
 
 ## Browse and transfer files
 
-Use **Ctrl K** to search and **Space** on a focused file for a quick look. Open a file for a [preview](previews.md). Use its menu to rename, move, copy or send it to **Trash**. Restore keeps the original path and refuses to replace an existing file.
+Folder URLs work with bookmarks, reload and browser history. Use **Ctrl K** to search and **Space** on a focused file for a quick look. Open a file for a [preview](previews.md).
 
-Drag files into a writable folder or select **Upload**. Use **Transfers** to pause an upload. After a reload, choose **Resume with original file** and pick the same file. Copies run on the server and can cross locations. Moves stay within one location.
+- Right-click empty space to upload files or a folder, or to create a folder. Right-click an item for the same actions as **…**.
+- Drag a rectangle around items, use **Ctrl** or **⌘** to toggle individual items, or **Shift** to select a range. **Ctrl A** selects the current page. Right-click the selection for group actions.
+- Drop files or folders from your computer onto a writable folder. Folder drops preserve the hierarchy, including empty folders when supported by the browser. Pantry refuses to overwrite an existing destination.
+- Drag a selection onto a folder to move it. Hold **Ctrl** or **Alt** to copy. Dragging between locations or from a read-only source always copies.
+- Open **Transfers** for progress on uploads and server copies. Pause and resume an upload in the same tab, or pick the original file to resume after a reload.
+
+## Storage and Trash
+
+Click the sleeping cat or the storage meter to see used and free space for each location. Locations on the same filesystem can share these figures. Expand a location to see its three largest top-level files or folders by allocated space. Pantry checks metadata for up to 25,000 entries or three seconds and labels partial results.
+
+**Trash** keeps items in the original location until you restore or permanently delete them. They still use space. Restore keeps the original path and refuses to replace an existing file. Permanent deletion requires passkey verification.
 
 Use the browser's install or add-to-home-screen action to open Pantry as an app. Its service worker caches the interface only. Sign-in, file listings and previews require a connection to your server.

@@ -19,6 +19,7 @@ export const sections: Record<string, string> = {
   recent: "Recent",
   starred: "Starred",
   trash: "Trash",
+  "@transfers": "Transfers",
 };
 export const kinds: Record<Kind, string> = {
   folder: "Folder",

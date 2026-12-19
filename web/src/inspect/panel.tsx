@@ -1,3 +1,4 @@
+import { useDelayed } from "../loading";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -30,10 +31,14 @@ import {
 type Frame = { node?: Node; steps: Cursor[]; snapshot?: DataPage };
 type View = { mode: Mode; frames: Frame[]; page: number };
 
-function usePage(request: Request) {
+function usePage(request: Request, requested: View) {
   // Scans are opt-in. Remember the resulting offset for subsequent Tree/Table switches.
   const scans = useRef(new Map<number, number>());
-  const [state, setState] = useState<{ request: Request; reply: Reply }>();
+  const [state, setState] = useState<{
+    request: Request;
+    view: View;
+    reply: Reply;
+  }>();
   useEffect(() => {
     const worker = new Worker("/inspector-worker.js", { type: "module" });
     worker.onmessage = ({ data }: MessageEvent<Reply>) => {
@@ -45,12 +50,13 @@ function usePage(request: Request) {
       ) {
         scans.current.set(request.cursor.at, data.page.resumeAt);
       }
-      setState({ request, reply: data });
+      setState({ request, view: requested, reply: data });
       if (!("progress" in data)) worker.terminate();
     };
     worker.onerror = () => {
       setState({
         request,
+        view: requested,
         reply: { error: "Could not start the preview reader." },
       });
       worker.terminate();
@@ -65,8 +71,20 @@ function usePage(request: Request) {
         : request,
     );
     return () => worker.terminate();
-  }, [request]);
-  return request === state?.request ? state.reply : undefined;
+  }, [request, requested]);
+  const pending = request !== state?.request;
+  const slow = useDelayed(pending ? request : undefined);
+  const retain =
+    pending &&
+    (!slow || !request.cursor?.skip) &&
+    state?.request.file === request.file &&
+    "page" in state.reply;
+  return {
+    view: retain ? state.view : requested,
+    reply: !pending || retain ? state?.reply : undefined,
+    slow,
+    pending,
+  };
 }
 
 function segment(key: Node["key"]) {
@@ -318,31 +336,31 @@ export function InspectorPanel({
   const modes = inspectors[inspector];
   const first =
     inspector === "source" && !languages[ext(item.name)] ? "Text" : modes[0];
-  const [view, setView] = useState<View>({
+  const [requested, setView] = useState<View>({
     mode: first,
     frames: [{ steps: [] }],
     page: 0,
   });
-  const { mode, frames, page } = view;
-  const frame = frames[frames.length - 1];
-  const cursor = frame.steps.at(-1);
   const file = useMemo(
     () => new Remote(item.src!, item.size),
     [item.src, item.size],
   );
-  const request = useMemo(
-    () => ({
+  const request = useMemo(() => {
+    const frame = requested.frames.at(-1)!;
+    return {
       file,
       name: item.name,
       inspector,
-      mode,
-      page,
+      mode: requested.mode,
+      page: requested.page,
       node: frame.node,
-      cursor,
-    }),
-    [file, item.name, inspector, mode, page, frame, cursor],
-  );
-  const reply = usePage(request);
+      cursor: frame.steps.at(-1),
+    };
+  }, [file, item.name, inspector, requested]);
+  const { reply, view, slow, pending } = usePage(request, requested);
+  const { mode, frames, page } = view;
+  const frame = frames.at(-1)!;
+  const cursor = frame.steps.at(-1);
   const data = reply && "page" in reply ? reply.page : undefined;
   const [filter, setFilter] = useState("");
   const [wrap, setWrap] = useState(mode !== "Code" && mode !== "Hex");
@@ -418,7 +436,12 @@ export function InspectorPanel({
       .map((f) => segment(f.node!.key))
       .join("");
   return (
-    <section className="inspector">
+    <section className="inspector" aria-busy={pending}>
+      {slow && data && (
+        <span className="pending-note" role="status">
+          Reading preview…
+        </span>
+      )}
       <div className="inspect-bar">
         <div className="modes">
           {options.map((m) => (
@@ -513,7 +536,7 @@ export function InspectorPanel({
                 </button>
               )}
             </>
-          ) : cursor?.skip && structured ? (
+          ) : cursor?.skip && structured && (slow || reply) ? (
             <>
               <p>
                 Scanning for the next field…{" "}
@@ -524,7 +547,7 @@ export function InspectorPanel({
               <button onClick={previous}>Cancel scan</button>
             </>
           ) : (
-            <p>Reading preview…</p>
+            slow && <p>Reading preview…</p>
           )}
           {frame.steps.length > 0 && reply && "error" in reply && (
             <button onClick={previous}>Previous page</button>

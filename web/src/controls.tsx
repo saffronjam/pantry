@@ -1,18 +1,23 @@
-import type { Me } from "./api";
+import { Loading } from "./loading";
+import * as Context from "@radix-ui/react-context-menu";
+import { api, type Me } from "./api";
 import { MiniFolder, NappingCat } from "./art";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   Bookmark,
   Check,
-  ChevronDown,
   CircleInfo,
+  ChevronDown,
   Clock,
   Close,
   Download,
   Eye,
   Folder,
+  Copy,
+  FolderPlus,
+  Upload,
   Gear,
   Lock,
   MinusBox,
@@ -58,17 +63,20 @@ export function Choice({
   children,
   checked,
   danger = false,
+  context = false,
 }: {
   onClick: () => void;
   children: ReactNode;
   checked?: boolean;
   danger?: boolean;
+  context?: boolean;
 }) {
+  const Item = context ? Context.Item : Menu.Item;
   return (
-    <Menu.Item className={danger ? "danger" : ""} onSelect={onClick}>
+    <Item className={danger ? "danger" : ""} onSelect={onClick}>
       {children}
       {checked && <Check width={16} height={16} className="ml-auto" />}
-    </Menu.Item>
+    </Item>
   );
 }
 export const Divider = Menu.Separator;
@@ -77,6 +85,8 @@ export type PromptState = {
   item?: Entry;
 };
 export function FileActions({
+  context = false,
+  batch,
   entry,
   transfer,
   readOnly,
@@ -85,6 +95,8 @@ export function FileActions({
   patch,
   remove,
 }: {
+  context?: boolean;
+  batch?: ReactNode;
   entry: Entry;
   transfer: (mode: "copy" | "move") => void;
   readOnly: boolean;
@@ -96,6 +108,82 @@ export function FileActions({
   const folder = entry.kind === "folder";
   const modal = (mode: PromptState["mode"]) => () =>
     prompt({ mode, item: entry });
+  const actions = batch ?? (
+    <>
+      {!entry.trash && (
+        <Choice context={context} onClick={open}>
+          {folder ? <Folder /> : <Eye />}
+          {folder ? "Open folder" : "Preview"}
+        </Choice>
+      )}
+      {!folder && !entry.trash && (
+        <Choice context={context} onClick={() => download(entry)}>
+          <Download />
+          Download
+        </Choice>
+      )}
+      {!entry.trash && (
+        <>
+          <Choice
+            context={context}
+            onClick={() => patch({ starred: !entry.starred })}
+          >
+            <Star />
+            {entry.starred ? "Remove star" : "Add to starred"}
+          </Choice>
+          {folder && (
+            <Choice
+              context={context}
+              onClick={() => patch({ pinned: !entry.pinned })}
+            >
+              {entry.pinned ? <MinusBox /> : <Bookmark />}
+              {entry.pinned ? "Unpin folder" : "Pin folder"}
+            </Choice>
+          )}
+          <Choice context={context} onClick={() => transfer("copy")}>
+            <Copy />
+            Copy to…
+          </Choice>
+          {!readOnly && (
+            <Choice context={context} onClick={() => transfer("move")}>
+              <Folder />
+              Move to…
+            </Choice>
+          )}
+          {!readOnly && (
+            <Choice context={context} onClick={modal("rename")}>
+              <Pencil />
+              Rename
+            </Choice>
+          )}
+        </>
+      )}
+      <Choice context={context} onClick={modal("info")}>
+        <CircleInfo />
+        File details
+      </Choice>
+      {!readOnly && (
+        <>
+          {context ? <Context.Separator /> : <Divider />}
+          {entry.trash && (
+            <Choice context={context} onClick={() => patch({ trash: false })}>
+              <Undo />
+              Restore
+            </Choice>
+          )}
+          <Choice
+            context={context}
+            danger
+            onClick={entry.trash ? modal("delete") : () => remove(entry)}
+          >
+            <Trash />
+            {entry.trash ? "Delete permanently" : "Move to trash"}
+          </Choice>
+        </>
+      )}
+    </>
+  );
+  if (context) return actions;
   return (
     <Popup
       button={
@@ -112,70 +200,7 @@ export function FileActions({
         </button>
       }
     >
-      {!entry.trash && (
-        <Choice onClick={open}>
-          {folder ? <Folder /> : <Eye />}
-          {folder ? "Open folder" : "Preview"}
-        </Choice>
-      )}
-      {!folder && !entry.trash && (
-        <Choice onClick={() => download(entry)}>
-          <Download />
-          Download
-        </Choice>
-      )}
-      {!entry.trash && (
-        <>
-          <Choice onClick={() => patch({ starred: !entry.starred })}>
-            <Star />
-            {entry.starred ? "Remove star" : "Add to starred"}
-          </Choice>
-          {folder && (
-            <Choice onClick={() => patch({ pinned: !entry.pinned })}>
-              {entry.pinned ? <MinusBox /> : <Bookmark />}
-              {entry.pinned ? "Unpin folder" : "Pin folder"}
-            </Choice>
-          )}
-          <Choice onClick={() => transfer("copy")}>
-            <Folder />
-            Copy to…
-          </Choice>
-          {!readOnly && (
-            <Choice onClick={() => transfer("move")}>
-              <Folder />
-              Move to…
-            </Choice>
-          )}
-          {!readOnly && (
-            <Choice onClick={modal("rename")}>
-              <Pencil />
-              Rename
-            </Choice>
-          )}
-        </>
-      )}
-      <Choice onClick={modal("info")}>
-        <CircleInfo />
-        File details
-      </Choice>
-      {!readOnly && (
-        <>
-          <Divider />
-          {entry.trash && (
-            <Choice onClick={() => patch({ trash: false })}>
-              <Undo />
-              Restore
-            </Choice>
-          )}
-          <Choice
-            danger
-            onClick={entry.trash ? modal("delete") : () => remove(entry)}
-          >
-            <Trash />
-            {entry.trash ? "Delete permanently" : "Move to trash"}
-          </Choice>
-        </>
-      )}
+      {actions}
     </Popup>
   );
 }
@@ -297,7 +322,8 @@ export function EntryPrompt({
             </label>
           ) : (
             <p className="break-words">
-              This removes “{item?.name}” from the mock until you reload.
+              Deleting “{item?.name}” from Trash cannot be undone. Confirm with
+              your passkey.
             </p>
           )}
           <footer className="flex gap-2 justify-end mt-6">
@@ -332,7 +358,8 @@ export function Sidebar({
   go,
   pins,
   me,
-  transfers,
+  activeTransfers,
+  storageSummary,
   dark,
   theme,
   close,
@@ -342,7 +369,8 @@ export function Sidebar({
   go: (dest: string) => void;
   pins: Entry[];
   me: Me;
-  transfers: () => void;
+  activeTransfers: number;
+  storageSummary: () => void;
   dark: boolean;
   theme: () => void;
   close?: () => void;
@@ -353,6 +381,13 @@ export function Sidebar({
   const nav = (id: string, label: string, icon: ReactNode) => (
     <button
       key={id}
+      data-folder={
+        id === "home"
+          ? me.locations[0]?.id
+          : me.locations.some((r) => r.id === id.split("/")[0])
+            ? id
+            : undefined
+      }
       onClick={() => go(id)}
       className={"nav-item " + (where === id ? "active" : "")}
       aria-current={where === id ? "page" : undefined}
@@ -401,13 +436,25 @@ export function Sidebar({
           {me.locations.map((r) =>
             nav(r.id, r.name, <Server width={19} height={19} />),
           )}
-          <button className="nav-item" onClick={transfers}>
+          <button
+            className={"nav-item " + (where === "@transfers" ? "active" : "")}
+            aria-current={where === "@transfers" ? "page" : undefined}
+            onClick={() => go("@transfers")}
+            aria-label="Transfers"
+          >
             <Download width={19} height={19} />
             Transfers
+            {activeTransfers > 0 && (
+              <span className="ml-auto transfer-count">{activeTransfers}</span>
+            )}
           </button>
         </div>
       </nav>
-      <div className="usage">
+      <button
+        className="usage"
+        aria-label="Storage summary"
+        onClick={storageSummary}
+      >
         <div className="storage-label">
           Storage
           <NappingCat />
@@ -430,7 +477,7 @@ export function Sidebar({
               " used"
             : "No locations assigned"}
         </div>
-      </div>
+      </button>
       <footer className="account flex items-center gap-3">
         <span className="avatar">{me.name[0].toUpperCase()}</span>
         <div className="leading-tight grow">
@@ -488,28 +535,159 @@ export function Group({
   tools?: ReactNode;
   children: ReactNode;
 }) {
-  const [show, setShow] = useState(true);
   return (
     <section className="collection">
       <div className="collection-label">
-        <h2>
-          <button
-            className="inline-flex items-center gap-2"
-            aria-expanded={show}
-            onClick={() => setShow(!show)}
-          >
-            {title}
-            <span className="count">{count}</span>
-            <ChevronDown
-              width={16}
-              height={16}
-              className={show ? "muted" : "muted -rotate-90"}
-            />
-          </button>
+        <h2 className="inline-flex items-center gap-2">
+          {title}
+          <span className="count">{count.toLocaleString()}</span>
         </h2>
         {tools}
       </div>
-      {show && children}
+      {children}
     </section>
+  );
+}
+
+export function FolderActions({
+  upload,
+  uploadFolder,
+  create,
+  selectAll,
+  readonly,
+}: {
+  upload: () => void;
+  uploadFolder: () => void;
+  create: () => void;
+  selectAll?: () => void;
+  readonly: boolean;
+}) {
+  return (
+    <>
+      {!readonly && (
+        <>
+          <Choice context onClick={upload}>
+            <Upload />
+            Upload files
+          </Choice>
+          <Choice context onClick={uploadFolder}>
+            <Folder />
+            Upload folder
+          </Choice>
+          <Choice context onClick={create}>
+            <FolderPlus />
+            New folder
+          </Choice>
+        </>
+      )}
+      {selectAll && (
+        <Choice context onClick={selectAll}>
+          <Check />
+          Select all
+        </Choice>
+      )}
+      {readonly && !selectAll && (
+        <Context.Item disabled>
+          <Lock />
+          No items
+        </Context.Item>
+      )}
+    </>
+  );
+}
+function Breakdown({ id }: { id: string }) {
+  type Ranking = { items: [string, number][]; partial: boolean };
+  const [ranking, setRanking] = useState<Ranking | null>();
+  useEffect(() => {
+    const controller = new AbortController();
+    void api<Ranking>(
+      "usage?path=" + encodeURIComponent(id),
+      undefined,
+      controller.signal,
+    )
+      .then(setRanking)
+      .catch(() => {
+        if (!controller.signal.aborted) setRanking(null);
+      });
+    return () => controller.abort();
+  }, [id]);
+  if (ranking === undefined) return <Loading>Checking sizes…</Loading>;
+  if (!ranking) return <small>Sizes unavailable</small>;
+  return (
+    <div className="space-ranking text-xs">
+      <strong>
+        {ranking.partial
+          ? "Largest found · partial scan"
+          : ranking.items.length
+            ? "Largest items"
+            : "No files"}
+      </strong>
+      {ranking.items.map(([name, bytes]) => (
+        <div key={name} className="flex items-center justify-between gap-3">
+          <span className="truncate" title={name}>
+            {name}
+          </span>
+          <span className="shrink-0">{formatSize(bytes)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function StorageSummary({ me, close }: { me: Me; close: () => void }) {
+  const { locations } = me;
+  const [expanded, setExpanded] = useState<string>();
+  return (
+    <Modal title="Storage" close={close}>
+      <div className="summary-locations">
+        {!locations.length && <p>No locations assigned</p>}
+        {locations.map((loc) => {
+          const open = expanded === loc.id;
+          const used = loc.capacity - loc.free;
+          const percent = loc.capacity ? (100 * used) / loc.capacity : 0;
+          return (
+            <div key={loc.id}>
+              <button
+                className="flex w-full items-center gap-2"
+                aria-label={"Breakdown for " + loc.name}
+                aria-expanded={open}
+                onClick={() => setExpanded(open ? undefined : loc.id)}
+              >
+                <Server width={17} height={17} />
+                <strong>{loc.name}</strong>
+                {loc.access === "read" && <Lock width={13} height={13} />}
+                <span className="ml-auto">
+                  {loc.capacity ? percent.toFixed(1) + "%" : "—"}
+                </span>
+                <ChevronDown
+                  width={14}
+                  height={14}
+                  className={open ? "rotate-180" : ""}
+                />
+              </button>
+              {loc.capacity ? (
+                <>
+                  <div
+                    className="meter"
+                    role="meter"
+                    aria-label={loc.name}
+                    aria-valuenow={percent}
+                  >
+                    <div style={{ width: percent + "%" }} />
+                  </div>
+                  <div className="flex justify-between muted text-xs">
+                    <span>{formatSize(used)} used</span>
+                    <span>{formatSize(loc.free)} free</span>
+                  </div>
+                </>
+              ) : (
+                <small>Capacity unavailable</small>
+              )}
+              {open && <Breakdown id={loc.id} />}
+            </div>
+          );
+        })}
+      </div>
+    </Modal>
   );
 }

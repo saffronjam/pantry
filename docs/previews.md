@@ -17,7 +17,7 @@ CSV, TSV and JSON Lines open as tables. The first delimited record provides the 
 - **Source and logs** — Syntax highlighting works on small pages of text. Logs open at the tail.
 - **PDF** — Move through pages rendered on demand. The viewer requests byte ranges from the server.
 - **Photos** — Images over 8 MiB prompt before loading the original.
-- **Music and video** — Play and seek with browser controls. Codec support depends on your browser.
+- **Music and video** — Use Pantry’s controls to play, seek, adjust volume or change speed. Videos also support fullscreen. Browser codec support determines playback, even when the server can generate a thumbnail.
 - **Binary files** — Inspect a page of bytes in hexadecimal or download the original.
 
 The illustrations here and in the README use the [prototype's sample media](../mock/README.md#sample-media).

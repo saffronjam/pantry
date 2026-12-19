@@ -1,3 +1,5 @@
+import { Player, RecordArt } from "./player";
+import { Loading } from "./loading";
 import { Starred } from "./art";
 import { ThemeButton } from "./controls";
 import { lazy, Suspense, useState, useRef, useEffect } from "react";
@@ -36,17 +38,6 @@ export function FileIcon({ kind, size = 18 }: { kind: Kind; size?: number }) {
     folder: File,
   }[kind];
   return <Icon width={size} height={size} className={"file-icon " + kind} />;
-}
-
-function Record() {
-  return (
-    <span className="record-art">
-      <span className="vinyl" />
-      <span className="sleeve">
-        <span />
-      </span>
-    </span>
-  );
 }
 
 function largeDocument(item: Entry) {
@@ -96,31 +87,21 @@ export function Thumbnail({ item }: { item: Entry }) {
       (item.kind === "code" || item.kind === "text") ? (
         <SourceCard item={item} />
       ) : !item.trash &&
-        item.kind === "video" &&
-        item.size < 8 * 1024 * 1024 &&
-        !failed ? (
+        !failed &&
+        (item.kind === "video" ||
+          (item.kind === "image" && item.size <= 32 * 1024 * 1024)) ? (
         <>
-          <video
-            muted
-            playsInline
-            src={item.src + "#t=0.1"}
-            preload="metadata"
+          <img
+            loading="lazy"
+            decoding="async"
+            alt=""
+            src={item.src?.replace("/content?", "/thumbnail?")}
             onError={() => setFailed(true)}
           />
-          <span className="play">▶</span>
+          {item.kind === "video" && <span className="play">▶</span>}
         </>
-      ) : !item.trash &&
-        item.kind === "image" &&
-        !failed &&
-        item.size <= 32 * 1024 * 1024 ? (
-        <img
-          loading="lazy"
-          alt=""
-          src={item.src?.replace("/content?", "/thumbnail?")}
-          onError={() => setFailed(true)}
-        />
       ) : item.kind === "audio" ? (
-        <Record />
+        <RecordArt />
       ) : (
         <div className="file-thumb">
           <FileIcon kind={item.kind} size={40} />
@@ -154,34 +135,11 @@ function Content({ item }: { item: Entry }) {
         </button>
       </div>
     );
-  if (item.kind === "video")
-    return (
-      <video
-        className="movie"
-        key={item.id}
-        autoPlay
-        controls
-        playsInline
-        src={item.src}
-        onError={() => setError(true)}
-      />
-    );
-  if (item.kind === "audio")
-    return (
-      <div className="sound-player flex flex-col items-center gap-6">
-        <Record />
-        <p className="font-semibold">{item.name}</p>
-        <audio
-          controls
-          autoPlay
-          src={item.src}
-          onError={() => setError(true)}
-        />
-      </div>
-    );
+  if (item.kind === "video" || item.kind === "audio")
+    return <Player item={item} onError={() => setError(true)} />;
   if (item.kind === "pdf")
     return (
-      <Suspense fallback="Loading PDF…">
+      <Suspense fallback={<Loading>Loading PDF…</Loading>}>
         <Pdf item={item} />
       </Suspense>
     );
@@ -257,10 +215,11 @@ export function Preview({
             "preview" + (expanded ? " expanded" : "") + (quick ? " quick" : "")
           }
           aria-describedby={undefined}
+          onEscapeKeyDown={(e) => {
+            if (document.fullscreenElement) e.preventDefault();
+          }}
           onKeyDown={(e) => {
-            if (
-              (e.target as HTMLElement).closest("video,audio,input,.inspector")
-            )
+            if ((e.target as HTMLElement).closest(".player,input,.inspector"))
               return;
             if (e.key === "ArrowLeft") change(-1);
             if (e.key === "ArrowRight") change(1);

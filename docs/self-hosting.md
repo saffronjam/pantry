@@ -50,6 +50,12 @@ Terminate HTTPS at your reverse proxy, preserve the original Host header and res
 
 For Kubernetes, use [the base](../deploy/kubernetes/base) in an overlay. Supply the `pantry-config` ConfigMap with a `pantry.toml` entry, bind the location volumes, ensure UID 1000 can write the data volume and configure ingress, image access and backups. Keep one replica with Recreate updates.
 
+## Thumbnails
+
+Pantry stores image and video thumbnails in `previews-v1.sqlite` beside the main database. Keep that directory private. The cache uses a hash of the file’s device, inode, size and change timestamp so opening a folder does not require hashing entire movies. The container runs FFmpeg on the opened file to get a video frame.
+
+Pantry evicts the oldest entries when thumbnail data exceeds 128 MiB. An hourly cleanup removes entries unused for seven days. The SQLite file may retain free pages for reuse. The cache can be rebuilt and is excluded from Pantry backups.
+
 ## Recovery
 
 Prefer a second registered passkey. An administrator can reset another account's passkeys and approve a new registration after verifying the person.

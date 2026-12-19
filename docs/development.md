@@ -10,6 +10,8 @@ just dev
 
 Open [localhost:4174](http://localhost:4174). The first run creates isolated media, backup and database directories in `.local`. Edit `.local/pantry.toml` to configure them. Run `just dev` again after changing the frontend.
 
+For video thumbnails, install FFmpeg with the `fd:` input protocol. The browser test also needs FFmpeg with the libvpx encoder to create its MKV sample. The container includes FFmpeg.
+
 ## Commands
 
 | Command | What it does |
@@ -17,7 +19,7 @@ Open [localhost:4174](http://localhost:4174). The first run creates isolated med
 | `just build` | Bundle the UI and compile `target/release/pantry` with its assets embedded. |
 | `just fmt` | Format Rust and frontend source. |
 | `just check` | Run Rust and inspector tests, Clippy, formatting, Bun lint and type checking. |
-| `just e2e` | Exercise a temporary server in Chrome with virtual passkeys. Set `CHROME` to override the browser path. |
+| `just e2e` | Exercise a temporary server in Chrome with virtual passkeys. Set `CHROME` to override the browser path. Set `PANTRY_TEST_BIN` to run a packaged build with H.264 thumbnails. |
 | `just image` | Build the deployment image locally with Podman. |
 | `just mock` | Run the [standalone prototype](../mock/README.md) at [127.0.0.1:4173](http://127.0.0.1:4173). |
 

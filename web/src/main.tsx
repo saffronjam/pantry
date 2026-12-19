@@ -1,3 +1,8 @@
+import * as Context from "@radix-ui/react-context-menu";
+import { useSelection, droppedTree, fileTree } from "./selection";
+import type { DragEvent } from "react";
+import { currentRoute, routePath } from "./routes";
+import { useDelayed } from "./loading";
 import { Gate, Account } from "./account";
 import { api, ceremony, describe, type Me } from "./api";
 import { ChooseDestination, useTransfers, type Destination } from "./transfers";
@@ -13,6 +18,10 @@ import {
   ChevronRight,
   Close,
   FolderPlus,
+  Copy,
+  Folder,
+  Trash,
+  Undo,
   Grid2x22,
   Lock,
   Menu,
@@ -34,6 +43,8 @@ import {
   Divider,
   EntryPrompt,
   FileActions,
+  FolderActions,
+  StorageSummary,
   Group,
   Popup,
   Sidebar,
@@ -43,17 +54,30 @@ import { FolderArt, Starred } from "./art";
 import { FileIcon, Preview, Thumbnail } from "./preview";
 
 const sortLabels = ["Date modified", "Name", "Size"] as const;
+type Listing = {
+  items: Entry[];
+  total: number;
+  folders: number;
+  pins: Entry[];
+};
+type Snapshot = Listing & { where: string; page: number; problem?: string };
 function App({ me, refresh }: { me: Me; refresh: () => void }) {
-  const [items, setItems] = useState<Entry[]>([]);
-  const [pins, setPins] = useState<Entry[]>([]);
-  const [where, setWhere] = useState("home");
+  const [route, setRoute] = useState(currentRoute);
+  const [listing, setListing] = useState<Snapshot>();
+  const showTransfers = route === "@transfers";
+  const where = showTransfers ? route : (listing?.where ?? route);
+  const items = listing?.items ?? [];
+  const pins = listing?.pins ?? [];
+  const total = listing?.total ?? 0;
   const [target, setTarget] = useState<Destination>();
   const [page, setPage] = useState(0);
-  const [total, setTotal] = useState(0);
   const [serial, update] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [pending, setPending] = useState<AbortController>();
+  const slow = useDelayed(pending);
   const reload = () => update((s) => s + 1);
-  const transfers = useTransfers(reload, (message) => setNotice({ message }));
+  const transfers = useTransfers(showTransfers, reload, (message) =>
+    setNotice({ message }),
+  );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Kind | "all">("all");
   const [sort, setSort] = useState(0);
@@ -69,7 +93,9 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   const [about, setAbout] = useState(false);
   const [quick, setQuick] = useState(false);
   const [preview, setPreview] = useState("");
-  const [drag, setDrag] = useState(false);
+  const [dropTarget, setDropTarget] = useState<string>();
+  const [storageOpen, setStorageOpen] = useState(false);
+  const folderInput = useRef<HTMLInputElement>(null);
   const [prompt, setPrompt] = useState<PromptState>();
   const [notice, setNotice] = useState<{
     message: string;
@@ -78,10 +104,10 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   const input = useRef<HTMLInputElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const main = useRef<HTMLDivElement>(null);
-  const depth = useRef(0);
 
   const searching = !!query.trim();
-  const destination = where === "home" ? me.locations[0]?.id || "" : where;
+  const destination = route === "home" ? me.locations[0]?.id || "" : route;
+  const switching = route !== where;
   const path = where.split("/").map((_, i, a) => a.slice(0, i + 1).join("/"));
   const label = (id: string) =>
     Object.hasOwn(sections, id)
@@ -89,19 +115,37 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
       : (me.locations.find((l) => l.id === id)?.name ?? id.split("/").at(-1)!);
   const writable = (id: string) =>
     me.locations.some((r) => r.id === id.split("/")[0] && r.access === "write");
-  const readonly = searching || !writable(destination);
+  const showActions =
+    !searching &&
+    writable(where === "home" ? me.locations[0]?.id || "" : where);
+  const readonly = switching || !showActions;
   const filtered = items;
   const folders = items.filter((f) => f.kind === "folder");
   const files = items.filter((f) => f.kind !== "folder");
+  const selection = useSelection([...folders, ...files]);
+  const { selected } = selection;
+  const canEdit = selected.every((f) => writable(f.parent));
   const index = files.findIndex((f) => f.id === preview);
   const active = files[index];
   const error = (err: unknown) => setNotice({ message: describe(err) });
   useEffect(() => {
     setPage(0);
-  }, [query, sort, reverse, filter, where]);
+  }, [query, sort, reverse, filter, route]);
   useEffect(() => {
-    if (!destination) {
-      setItems([]);
+    if (!destination || showTransfers) {
+      setListing(
+        (previous) =>
+          previous && {
+            ...previous,
+            where: route,
+            page: 0,
+            items: [],
+            total: 0,
+            folders: 0,
+            problem: undefined,
+          },
+      );
+      setPending(undefined);
       return;
     }
     const controller = new AbortController();
@@ -113,47 +157,66 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
       reverse: String(reverse),
       offset: String(page * 100),
     });
-    setLoading(true);
-    const timer = setTimeout(
-      () => {
-        void api<{ items: Entry[]; total: number; pins: Entry[] }>(
+    setPending(controller);
+    async function load() {
+      try {
+        const result = await api<Listing>(
           "files?" + params,
           undefined,
           controller.signal,
-        )
-          .then((result) => {
-            if (controller.signal.aborted) return;
-            setItems(result.items.map(prepare));
-            setTotal(result.total);
-            setPins(result.pins);
-            if (!result.items.length && page > 0) setPage(page - 1);
-          })
-          .catch((e) => {
-            if (!controller.signal.aborted) {
-              setItems([]);
-              error(e);
-            }
-          })
-          .finally(() => {
-            if (!controller.signal.aborted) setLoading(false);
+        );
+        if (controller.signal.aborted) return;
+        if (!result.items.length && page > 0) {
+          setPage(Math.max(0, Math.ceil(result.total / 100) - 1));
+          return;
+        }
+        setListing({
+          ...result,
+          where: route,
+          page,
+          items: result.items.map(prepare),
+        });
+      } catch (e) {
+        if (!controller.signal.aborted)
+          setListing({
+            where: route,
+            page: 0,
+            items: [],
+            total: 0,
+            folders: 0,
+            pins: [],
+            problem: describe(e),
           });
-      },
-      searching ? 220 : 0,
-    );
+      } finally {
+        if (!controller.signal.aborted) setPending(undefined);
+      }
+    }
+    const timer = searching ? setTimeout(load, 220) : undefined;
+    if (!searching) void load();
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [destination, query, filter, sort, reverse, page, serial, searching]);
+  }, [
+    destination,
+    route,
+    query,
+    filter,
+    sort,
+    reverse,
+    page,
+    serial,
+    searching,
+    showTransfers,
+  ]);
   function go(id: string, push = true) {
-    if (push && where !== id)
-      history.pushState({ where: id }, "", location.pathname);
-    setWhere(id);
+    if (push && route !== id) history.pushState(null, "", routePath(id));
+    selection.clear();
+    setRoute(id);
     setPreview("");
     setFilter("all");
     setQuery("");
     setDrawer(false);
-    setItems([]);
     setPage(0);
     reload();
     main.current?.scrollTo(0, 0);
@@ -214,7 +277,159 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   }
   function addFiles(files: FileList | null) {
     if (!readonly && files)
-      void transfers.start(Array.from(files), destination);
+      void transfers.start(fileTree(Array.from(files)), destination);
+  }
+  async function batch(
+    group: Entry[],
+    action: "move" | "copy" | "trash" | "restore",
+    folder = "",
+  ) {
+    const completed: string[] = [];
+    const failures: string[] = [];
+    // A selected parent already carries its children in search results.
+    const top = group.filter(
+      (item) => !group.some((other) => item.id.startsWith(other.id + "/")),
+    );
+    for (const item of top) {
+      const dest = folder + "/" + item.name;
+      if (action === "move" && dest === item.id) continue;
+      try {
+        if (action === "copy") {
+          await transfers.copy(item.id, dest);
+          completed.push(item.id);
+        } else {
+          const reply = await api<{ id?: string }>("files", {
+            action,
+            path: item.id,
+            dest,
+          });
+          completed.push(reply.id ?? item.id);
+        }
+      } catch (e) {
+        failures.push(item.name + " · " + describe(e));
+      }
+    }
+    selection.clear();
+    reload();
+    if (failures.length)
+      setNotice({ message: failures.length + " failed · " + failures[0] });
+    else if (action === "trash")
+      setNotice({
+        message: "Moved " + completed.length + " to trash",
+        undo: () =>
+          void batch(
+            completed.map((id, i) => ({ ...top[i], id })),
+            "restore",
+          ),
+      });
+    else if (action === "copy")
+      setNotice({ message: "Copy queued in Transfers" });
+    else if (completed.length)
+      setNotice({
+        message:
+          action === "move"
+            ? "Moved " + completed.length + " items"
+            : "Restored " + completed.length + " items",
+      });
+  }
+  function dragInfo(e: DragEvent) {
+    const group = selection.dragged(e);
+    const external = e.dataTransfer.types.includes("Files");
+    const folder = (e.target as HTMLElement).closest<HTMLElement>(
+      "[data-folder]",
+    )?.dataset.folder;
+    const dest = folder ?? (readonly ? "" : destination);
+    const allowed =
+      (external || group.length > 0) &&
+      writable(dest) &&
+      !group.some((f) => dest === f.id || dest.startsWith(f.id + "/"));
+    const copy =
+      e.ctrlKey ||
+      e.altKey ||
+      external ||
+      group.some(
+        (f) =>
+          !writable(f.parent) || f.parent.split("/")[0] !== dest.split("/")[0],
+      );
+    return { group, allowed, dest, copy, external };
+  }
+  function onDragOver(e: DragEvent) {
+    e.preventDefault();
+    const { allowed, dest, copy } = dragInfo(e);
+    e.dataTransfer.dropEffect = allowed ? (copy ? "copy" : "move") : "none";
+    setDropTarget(allowed ? dest : undefined);
+  }
+  function onDrop(e: DragEvent) {
+    e.preventDefault();
+    setDropTarget(undefined);
+    const { allowed, dest, group, copy, external } = dragInfo(e);
+    selection.endDrag();
+    if (!allowed) return;
+    if (external)
+      void droppedTree(e.dataTransfer)
+        .then((tree) => transfers.start(tree, dest))
+        .catch(error);
+    else void batch(group, copy ? "copy" : "move", dest);
+  }
+  function actions(item: Entry, context = false) {
+    const multi = selected.length > 1 && selected.includes(item);
+    const choose = (mode: "copy" | "move") =>
+      setTarget({ item, mode, group: multi ? selected : undefined });
+    const sameRoot = selected.every(
+      (f) => f.parent.split("/")[0] === item.parent.split("/")[0],
+    );
+    return (
+      <FileActions
+        entry={item}
+        context={context}
+        open={() => open(item)}
+        patch={(change) => patch(item.id, change)}
+        prompt={setPrompt}
+        remove={remove}
+        readOnly={!writable(item.parent)}
+        transfer={choose}
+        batch={
+          multi ? (
+            <>
+              <div className="menu-caption">{selected.length} selected</div>
+              {!item.trash && (
+                <>
+                  <Choice context={context} onClick={() => choose("copy")}>
+                    <Copy />
+                    Copy to…
+                  </Choice>
+                  {sameRoot && canEdit && (
+                    <Choice context={context} onClick={() => choose("move")}>
+                      <Folder />
+                      Move to…
+                    </Choice>
+                  )}
+                </>
+              )}
+              {canEdit &&
+                (item.trash ? (
+                  <Choice
+                    context={context}
+                    onClick={() => void batch(selected, "restore")}
+                  >
+                    <Undo />
+                    Restore
+                  </Choice>
+                ) : (
+                  <Choice
+                    context={context}
+                    danger
+                    onClick={() => void batch(selected, "trash")}
+                  >
+                    <Trash />
+                    Move to trash
+                  </Choice>
+                ))}
+            </>
+          ) : undefined
+        }
+      />
+    );
   }
   useLayoutEffect(() => {
     const value = dark ? "dark" : "light";
@@ -240,23 +455,47 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   }, [notice]);
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (document.querySelector('[role="dialog"], [role="menu"]')) return;
+      if (
+        e.defaultPrevented ||
+        document.querySelector('[role="dialog"], [role="menu"]')
+      )
+        return;
 
       if (
-        (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) ||
-        (e.key === "/" && document.activeElement !== search.current)
+        !showTransfers &&
+        ((e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) ||
+          (e.key === "/" && document.activeElement !== search.current))
       ) {
         e.preventDefault();
         search.current?.focus();
         search.current?.select();
       }
+      if (
+        !showTransfers &&
+        !(e.target as HTMLElement).closest(
+          "input,textarea,select,[contenteditable]",
+        )
+      ) {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
+          e.preventDefault();
+          selection.all();
+        }
+        if (
+          e.key === "Delete" &&
+          selected.length &&
+          canEdit &&
+          where !== "trash"
+        )
+          void batch(selected, "trash");
+      }
       if (e.key === "Escape") {
+        selection.clear();
         setQuery("");
         search.current?.blur();
       }
     }
     function back() {
-      go(history.state?.where || "home", false);
+      go(currentRoute(), false);
     }
     window.addEventListener("popstate", back);
     window.addEventListener("keydown", keys);
@@ -267,12 +506,14 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   });
   const sidebarProps = {
     go,
-    where: searching ? "" : where,
+    where: searching ? "" : route,
     pins,
     me,
-    transfers: () => {
+    activeTransfers: transfers.active,
+    storageSummary: () => {
       setDrawer(false);
-      transfers.show();
+      setStorageOpen(true);
+      refresh();
     },
     dark,
     theme: () => setDark(!dark),
@@ -286,7 +527,20 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
     const size = folder ? "Folder" : formatSize(item.size);
     const source = searching || ["starred", "trash", "recent"].includes(where);
     return (
-      <article className={folder ? "folder-card" : "file-card"} key={item.id}>
+      <article
+        className={folder ? "folder-card" : "file-card"}
+        key={item.id}
+        data-entry={item.id}
+        data-selected={selected.includes(item) || undefined}
+        data-folder={folder && !item.trash ? item.id : undefined}
+        data-drop={(folder && item.id === dropTarget) || undefined}
+        draggable={!item.trash}
+        onDragStart={(e) => selection.drag(e, item)}
+        onDragEnd={() => {
+          setDropTarget(undefined);
+          selection.endDrag();
+        }}
+      >
         <button
           className="entry"
           aria-keyshortcuts={folder ? undefined : "Space"}
@@ -297,7 +551,9 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
               setPreview(item.id);
             }
           }}
-          onClick={() => open(item)}
+          onClick={(e) => {
+            if (!selection.select(e, item)) open(item);
+          }}
           aria-label={"Open " + item.name}
         >
           {folder ? (
@@ -308,7 +564,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
           ) : list ? (
             <FileIcon kind={item.kind} size={21} />
           ) : (
-            <Thumbnail item={item} />
+            <Thumbnail key={item.version} item={item} />
           )}
           <span className="info">
             <span className="min-w-0 grow">
@@ -343,15 +599,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
             </>
           )}
         </button>
-        <FileActions
-          entry={item}
-          open={() => open(item)}
-          patch={(change) => patch(item.id, change)}
-          prompt={setPrompt}
-          remove={remove}
-          readOnly={!writable(item.parent)}
-          transfer={(mode) => setTarget({ mode, item })}
-        />
+        {actions(item)}
       </article>
     );
   }
@@ -451,26 +699,25 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   return (
     <div
       className="app flex"
-      onDragOver={(e) => e.preventDefault()}
-      onDragEnter={(e) => {
-        if (e.dataTransfer.types.includes("Files")) {
-          depth.current++;
-          setDrag(true);
-        }
+      onDragOver={onDragOver}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+          setDropTarget(undefined);
       }}
-      onDragLeave={() => {
-        if (--depth.current <= 0) {
-          depth.current = 0;
-          setDrag(false);
-        }
-      }}
-      onDrop={(e) => {
-        e.preventDefault();
-        depth.current = 0;
-        setDrag(false);
-        addFiles(e.dataTransfer.files);
-      }}
+      onDrop={onDrop}
     >
+      <input
+        type="file"
+        ref={(el) => {
+          folderInput.current = el;
+          if (el) el.webkitdirectory = true;
+        }}
+        className="hidden"
+        onChange={(e) => {
+          addFiles(e.target.files);
+          e.target.value = "";
+        }}
+      />
       <div className="sidebar-slot">
         <Sidebar {...sidebarProps} />
       </div>
@@ -499,7 +746,9 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
               <div className="crumbs flex items-center gap-2 muted text-sm">
                 {path.slice(0, -1).map((id) => (
                   <span key={id} className="flex items-center gap-2">
-                    <button onClick={() => go(id)}>{label(id)}</button>
+                    <button data-folder={id} onClick={() => go(id)}>
+                      {label(id)}
+                    </button>
                     <ChevronRight width={14} height={14} />
                   </span>
                 ))}
@@ -509,173 +758,291 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
               {searching ? "Search results" : label(where)}
             </h1>
           </div>
-          <label className="search flex items-center gap-2.5 min-w-0">
-            <Search width={18} height={18} />
-            <input
-              ref={search}
-              type="text"
-              className="min-w-0 grow"
-              placeholder="Search files"
-              aria-label="Search files and folders"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                main.current?.scrollTo(0, 0);
-              }}
-            />
-            {query ? (
-              <button aria-label="Clear search" onClick={() => setQuery("")}>
-                <Close width={16} height={16} />
-              </button>
-            ) : (
-              <kbd>Ctrl K</kbd>
-            )}
-          </label>
-          <div className="flex items-center gap-3 actions">
-            {!readonly && where !== "trash" ? (
-              <>
-                <button
-                  className="secondary"
-                  aria-label="New folder"
-                  onClick={() => setPrompt({ mode: "new" })}
-                >
-                  <FolderPlus width={18} height={18} />
-                  <span>New folder</span>
-                </button>
-                <button
-                  className="primary"
-                  aria-label="Upload"
-                  title="Upload files"
-                  onClick={() => input.current?.click()}
-                >
-                  <Upload width={18} height={18} />
-                  <span>Upload</span>
-                </button>
-                <input
-                  type="file"
-                  className="hidden"
-                  multiple
-                  ref={input}
-                  onChange={(e) => {
-                    addFiles(e.target.files);
-                    e.target.value = "";
-                  }}
-                />
-              </>
-            ) : readonly ? (
-              <span className="muted text-sm flex gap-2 items-center">
-                <Lock width={15} height={15} />
-                Read only
-              </span>
-            ) : null}
-          </div>
-        </header>
-        {transfers.progress && (
-          <button className="upload-progress" onClick={transfers.show}>
-            {transfers.progress}
-          </button>
-        )}
-        <main className="browse grow overflow-y-auto" ref={main}>
-          {(list || !filtered.length) && (
-            <div className="collection-label">
-              <span className="muted">
-                {filtered.length} {filtered.length === 1 ? "item" : "items"}
-              </span>
-              {tools}
-            </div>
-          )}
-          {loading && !filtered.length ? (
-            <p className="muted">Opening…</p>
-          ) : !destination ? (
-            <p>No locations assigned. Ask an administrator for access.</p>
-          ) : !filtered.length ? (
-            <div className="empty flex flex-col gap-3 items-center justify-center">
-              <Search width={34} height={34} />
-              <h2>
-                {searching || filter !== "all"
-                  ? "No matches"
-                  : where === "trash"
-                    ? "Trash is empty"
-                    : where === "starred"
-                      ? "No starred items"
-                      : "This folder is empty"}
-              </h2>
-              {searching || filter !== "all" ? (
-                <button
-                  onClick={() => {
-                    setQuery("");
-                    setFilter("all");
-                  }}
-                  className="secondary"
-                >
-                  Clear search and filters
-                </button>
-              ) : !readonly ? (
-                <button
-                  className="secondary"
-                  onClick={() => input.current?.click()}
-                >
-                  Upload files
-                </button>
-              ) : null}
-            </div>
-          ) : list ? (
-            <section className="list">
-              <div className="columns">
-                <span>Name</span>
-                <span className="col-kind">Type</span>
-                <span className="col-time">Date modified</span>
-                <span className="col-size">Size</span>
-              </div>
-              {[...folders, ...files].map(card)}
-            </section>
+          {showTransfers ? (
+            transfers.summary
           ) : (
             <>
-              {folders.length > 0 && (
-                <Group
-                  key={where + "-folders"}
-                  title="Folders"
-                  tools={!files.length ? tools : undefined}
-                  count={folders.length}
-                >
-                  <div className="cards shelf">{folders.map(card)}</div>
-                </Group>
-              )}
-              {files.length > 0 && (
-                <Group
-                  key={where + "-files"}
-                  title="Files"
-                  tools={tools}
-                  count={files.length}
-                >
-                  <div className="cards">{files.map(card)}</div>
-                </Group>
-              )}
+              <label className="search flex items-center gap-2.5 min-w-0">
+                <Search width={18} height={18} />
+                <input
+                  ref={search}
+                  type="text"
+                  className="min-w-0 grow"
+                  placeholder="Search files"
+                  aria-label="Search files and folders"
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    main.current?.scrollTo(0, 0);
+                  }}
+                />
+                {query ? (
+                  <button
+                    aria-label="Clear search"
+                    onClick={() => setQuery("")}
+                  >
+                    <Close width={16} height={16} />
+                  </button>
+                ) : (
+                  <kbd>Ctrl K</kbd>
+                )}
+              </label>
+              <div
+                className="flex items-center gap-3 actions"
+                inert={switching}
+              >
+                {showActions ? (
+                  <>
+                    <button
+                      className="secondary"
+                      aria-label="New folder"
+                      onClick={() => setPrompt({ mode: "new" })}
+                    >
+                      <FolderPlus width={18} height={18} />
+                      <span>New folder</span>
+                    </button>
+                    <button
+                      className="primary"
+                      aria-label="Upload"
+                      title="Upload files"
+                      onClick={() => input.current?.click()}
+                    >
+                      <Upload width={18} height={18} />
+                      <span>Upload</span>
+                    </button>
+                    <input
+                      type="file"
+                      className="hidden"
+                      multiple
+                      ref={input}
+                      onChange={(e) => {
+                        addFiles(e.target.files);
+                        e.target.value = "";
+                      }}
+                    />
+                  </>
+                ) : where !== "trash" && !searching ? (
+                  <span className="muted text-sm flex gap-2 items-center">
+                    <Lock width={15} height={15} />
+                    Read only
+                  </span>
+                ) : null}
+              </div>
             </>
           )}
-          {total > 100 && (
-            <div className="pager">
+        </header>
+        <Context.Root>
+          <Context.Trigger asChild disabled={showTransfers || switching}>
+            <main
+              className="browse grow overflow-y-auto"
+              ref={main}
+              {...(!showTransfers ? selection.area : {})}
+            >
+              {showTransfers ? (
+                transfers.panel
+              ) : (
+                <>
+                  {slow && (
+                    <div role="status" className="pending-note">
+                      Opening…
+                    </div>
+                  )}
+                  {!destination ? (
+                    <p>
+                      No locations assigned. Ask an administrator for access.
+                    </p>
+                  ) : !listing ||
+                    listing.where === "@transfers" ? null : listing.problem ? (
+                    <div className="empty flex flex-col gap-3 items-center justify-center">
+                      <p role="alert">{listing.problem}</p>
+                      <button className="secondary" onClick={reload}>
+                        Try again
+                      </button>
+                    </div>
+                  ) : (
+                    <div inert={switching} aria-busy={!!pending}>
+                      {where === "trash" && !searching && (
+                        <p className="trash-note">
+                          Items stay here until you restore them or permanently
+                          delete them. No automatic expiry.
+                        </p>
+                      )}
+                      {(list || !filtered.length) && (
+                        <div className="collection-label">
+                          <span className="muted">
+                            {total.toLocaleString()}{" "}
+                            {total === 1 ? "item" : "items"}
+                          </span>
+                          {tools}
+                        </div>
+                      )}
+                      {!filtered.length ? (
+                        <div className="empty flex flex-col gap-3 items-center justify-center">
+                          <Search width={34} height={34} />
+                          <h2>
+                            {searching || filter !== "all"
+                              ? "No matches"
+                              : where === "trash"
+                                ? "Trash is empty"
+                                : where === "starred"
+                                  ? "No starred items"
+                                  : "This folder is empty"}
+                          </h2>
+                          {searching || filter !== "all" ? (
+                            <button
+                              onClick={() => {
+                                setQuery("");
+                                setFilter("all");
+                              }}
+                              className="secondary"
+                            >
+                              Clear search and filters
+                            </button>
+                          ) : !readonly ? (
+                            <button
+                              className="secondary"
+                              onClick={() => input.current?.click()}
+                            >
+                              Upload files
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : list ? (
+                        <section className="list">
+                          <div className="columns">
+                            <span>Name</span>
+                            <span className="col-kind">Type</span>
+                            <span className="col-time">Date modified</span>
+                            <span className="col-size">Size</span>
+                          </div>
+                          {[...folders, ...files].map(card)}
+                        </section>
+                      ) : (
+                        <>
+                          {folders.length > 0 && (
+                            <Group
+                              key={where + "-folders"}
+                              title="Folders"
+                              tools={!files.length ? tools : undefined}
+                              count={listing.folders}
+                            >
+                              <div className="cards shelf">
+                                {folders.map(card)}
+                              </div>
+                            </Group>
+                          )}
+                          {files.length > 0 && (
+                            <Group
+                              key={where + "-files"}
+                              title="Files"
+                              tools={tools}
+                              count={total - listing.folders}
+                            >
+                              <div className="cards">{files.map(card)}</div>
+                            </Group>
+                          )}
+                        </>
+                      )}
+                      {total > 100 && (
+                        <div className="pager">
+                          <button
+                            className="secondary"
+                            disabled={!listing.page || !!pending}
+                            onClick={() => setPage(page - 1)}
+                          >
+                            Previous
+                          </button>
+                          {listing.page * 100 + 1}–
+                          {Math.min(total, listing.page * 100 + 100)} of {total}
+                          <button
+                            className="secondary"
+                            disabled={
+                              listing.page * 100 + 100 >= total || !!pending
+                            }
+                            onClick={() => {
+                              setPage(page + 1);
+                              main.current?.scrollTo(0, 0);
+                            }}
+                          >
+                            Next
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+            </main>
+          </Context.Trigger>
+          <Context.Portal>
+            <Context.Content
+              className="popover"
+              collisionPadding={10}
+              onCloseAutoFocus={(e) => {
+                if (document.querySelector(".modal,.preview"))
+                  e.preventDefault();
+              }}
+            >
+              {selection.context ? (
+                actions(selection.context, true)
+              ) : (
+                <FolderActions
+                  readonly={readonly}
+                  upload={() => input.current?.click()}
+                  uploadFolder={() => folderInput.current?.click()}
+                  create={() => setPrompt({ mode: "new" })}
+                  selectAll={items.length ? selection.all : undefined}
+                />
+              )}
+            </Context.Content>
+          </Context.Portal>
+        </Context.Root>
+        {selection.box && <div className="marquee" style={selection.box} />}
+        {selected.length > 0 && !selection.box && !showTransfers && (
+          <div className="selection-bar">
+            <button
+              className="tool"
+              aria-label="Clear selection"
+              onClick={selection.clear}
+            >
+              <Close />
+            </button>
+            <span>{selected.length} selected</span>
+            {where !== "trash" && (
               <button
-                className="secondary"
-                disabled={!page}
-                onClick={() => setPage(page - 1)}
+                className="tool"
+                aria-label="Copy selection"
+                onClick={() =>
+                  setTarget({
+                    item: selected[0],
+                    group: selected,
+                    mode: "copy",
+                  })
+                }
               >
-                Previous
+                <Copy />
               </button>
-              {page * 100 + 1}–{Math.min(total, page * 100 + 100)} of {total}
+            )}
+            {canEdit && (
               <button
-                className="secondary"
-                disabled={page * 100 + 100 >= total}
-                onClick={() => {
-                  setPage(page + 1);
-                  main.current?.scrollTo(0, 0);
-                }}
+                className="tool"
+                aria-label={
+                  where === "trash"
+                    ? "Restore selection"
+                    : "Move selection to trash"
+                }
+                onClick={() =>
+                  void batch(selected, where === "trash" ? "restore" : "trash")
+                }
               >
-                Next
+                {where === "trash" ? <Undo /> : <Trash />}
               </button>
-            </div>
-          )}
-        </main>
+            )}
+          </div>
+        )}
+        {storageOpen && (
+          <StorageSummary me={me} close={() => setStorageOpen(false)} />
+        )}
       </div>
       {prompt && (
         <EntryPrompt
@@ -713,7 +1080,6 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
       {about && (
         <Account me={me} refresh={refresh} close={() => setAbout(false)} />
       )}
-      {transfers.panel}
       {target && (
         <ChooseDestination
           me={me}
@@ -721,16 +1087,26 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
           close={() => setTarget(undefined)}
           submit={(dest) => {
             setTarget(undefined);
+            if (target.group) {
+              void batch(target.group, target.mode, dest);
+              return;
+            }
             void (
               target.mode === "move"
                 ? mutate("move", target.item.id, dest)
-                : transfers.copy(target.item.id, dest)
+                : transfers
+                    .copy(target.item.id, dest)
+                    .then(() => go("@transfers"))
             ).catch(error);
           }}
         />
       )}
       {notice && !active && (
-        <div className="toast flex items-center gap-3" role="status">
+        <div
+          className="toast flex items-center gap-3"
+          data-lifted={selected.length > 0 || !!dropTarget || undefined}
+          role="status"
+        >
           <Check width={18} height={18} />
           {notice.message}
           {notice.undo && (
@@ -746,12 +1122,10 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
           )}
         </div>
       )}
-      {drag && (
-        <div className="drop">
-          <Upload width={42} height={42} />
-          {readonly || where === "trash"
-            ? "Uploads unavailable here"
-            : "Add to " + label(destination)}
+      {dropTarget && (
+        <div className="drop-tip">
+          <FolderPlus width={18} height={18} />
+          {label(dropTarget)}
         </div>
       )}
     </div>
