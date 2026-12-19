@@ -1,0 +1,23 @@
+# File previews
+
+<img align="right" src="images/json.png" width="235" alt="A JSON tree in Pantry's dark theme on a phone">
+
+Open a file, use the arrows to switch files and press **Esc** to close. The preview follows the app's theme.
+
+## Structured data
+
+JSON opens as a tree. Expand a branch to inspect its children, select an array to switch to **Table**, or choose **Raw** to read the source. Copy a value or its path from the tree.
+
+The first JSON read is at most 256 KiB. Each page shows up to 100 children. Use **Scan for next fields** to read past a large branch in chunks. You can cancel a scan. Opening a tree only checks the part you visit.
+
+CSV, TSV and JSON Lines open as tables. The first delimited record provides the headers. Sorting and filtering apply to the current page. Use **Raw** for records too large to fit in a window.
+
+## Other files
+
+- **Source and logs** — Syntax highlighting works on small pages of text. Logs open at the tail.
+- **PDF** — Move through pages rendered on demand. The viewer requests byte ranges from the server.
+- **Photos** — Images over 8 MiB prompt before loading the original.
+- **Music and video** — Play and seek with browser controls. Codec support depends on your browser.
+- **Binary files** — Inspect a page of bytes in hexadecimal or download the original.
+
+The illustrations here and in the README use the [prototype's sample media](../mock/README.md#sample-media).
