@@ -15,6 +15,7 @@ COPY --from=web /work/web/dist web/dist
 RUN touch api/src/main.rs && cargo build --release --locked && strip target/release/pantry
 
 FROM docker.io/library/debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && apt-get clean && find /var/lib/apt/lists -type f -delete
 LABEL org.opencontainers.image.source="https://github.com/saffronjam/pantry"
 COPY --from=api /work/target/release/pantry /usr/local/bin/pantry
 USER 1000:1000

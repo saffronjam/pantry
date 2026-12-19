@@ -1,5 +1,6 @@
 mod auth;
 mod storage;
+mod thumbnails;
 mod transfers;
 use axum::{
     Json, Router,
@@ -125,6 +126,7 @@ struct Server {
     roots: HashMap<String, storage::Root>,
     writes: tokio::sync::Mutex<()>,
     thumbs: Arc<tokio::sync::Semaphore>,
+    cache: thumbnails::Cache,
     listings: Arc<tokio::sync::Semaphore>,
 }
 impl Server {
@@ -136,7 +138,8 @@ const ASSETS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../web/dist");
 async fn assets(req: Request) -> Response {
     let path = req.uri().path().trim_start_matches('/');
     let name = match path {
-        "" | "setup" | "enroll" => "index.html",
+        "" | "setup" | "enroll" | "recent" | "starred" | "trash" | "transfers" => "index.html",
+        p if p.starts_with("browse/") => "index.html",
         v => v,
     };
     if req.method() != "GET" && req.method() != "HEAD" {
@@ -250,6 +253,7 @@ async fn main() -> anyhow::Result<()> {
         roots,
         writes: tokio::sync::Mutex::new(()),
         listings: Arc::new(tokio::sync::Semaphore::new(2)),
+        cache: thumbnails::Cache::open(config.database.with_file_name("previews-v1.sqlite"))?,
         thumbs: Arc::new(tokio::sync::Semaphore::new(2)),
     });
     let private = auth::private()
@@ -263,6 +267,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/health", get(|| async { "ready" }))
         .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind(&config.listen).await?;
+    tokio::spawn(thumbnails::Cache::maintain(app.clone()));
     tokio::spawn(transfers::worker(app));
     println!("Pantry ready at {}", config.origin);
     axum::serve(

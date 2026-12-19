@@ -9,6 +9,7 @@ use tokio_util::io::ReaderStream;
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/files", get(list).post(mutate))
+        .route("/usage", get(usage))
         .route("/content", get(content))
         .route("/thumbnail", get(thumbnail))
         .route("/marks", post(mark))
@@ -297,6 +298,78 @@ async fn list(State(app): State<App>, Extension(u): Extension<User>, Query(q): Q
     .await
     .map_err(|_| INTERNAL)?
 }
+// Keep filesystem capacity separate from allocated space under a granted root.
+// Only walk metadata on explicit request. Large trees return a partial ranking.
+async fn usage(
+    State(app): State<App>,
+    Extension(u): Extension<User>,
+    Query(q): Query<Read>,
+) -> Api {
+    let permit = app
+        .listings
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| INTERNAL)?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let (root, path) = resolve(&app, &u, &q.path, false)?;
+        if !path.is_empty() {
+            return Err(BAD);
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let mut left = 25_000;
+        let mut partial = false;
+        let mut sizes = HashMap::<String, u64>::new();
+        let mut stack = vec![String::new()];
+        'scan: while let Some(dir) = stack.pop() {
+            let Ok(handle) = root.open(&dir) else {
+                partial = true;
+                continue;
+            };
+            for entry in fs::Dir::read_from(handle)? {
+                if left == 0 || std::time::Instant::now() >= deadline {
+                    partial = true;
+                    break 'scan;
+                }
+                left -= 1;
+                let entry = entry?;
+                let Ok(name) = entry.file_name().to_str() else {
+                    continue;
+                };
+                if !valid(name) {
+                    continue;
+                }
+                let child = if dir.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{dir}/{name}")
+                };
+                if child.len() + q.path.len() + 1 > 4096 {
+                    partial = true;
+                    continue;
+                }
+                let Ok(file) = root.open(&child) else {
+                    continue;
+                };
+                let meta = file.metadata()?;
+                if meta.is_dir() {
+                    stack.push(child);
+                } else {
+                    let key = child.split('/').next().unwrap();
+                    *sizes.entry(key.to_owned()).or_default() += meta.blocks() * 512;
+                }
+            }
+        }
+        let mut items: Vec<_> = sizes.into_iter().collect();
+        items.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        items.truncate(3);
+        u.current(&app.db())?;
+        Ok(Json(json!({"items":items, "partial":partial})))
+    })
+    .await
+    .map_err(|_| INTERNAL)?
+}
 fn listing(app: &App, u: &User, q: List) -> Api {
     let marks: Marks = {
         let db = app.db();
@@ -317,10 +390,12 @@ fn listing(app: &App, u: &User, q: List) -> Api {
     };
     // Keep only the best matches through this page while walking large trees.
     let mut total = 0usize;
+    let mut folders = 0usize;
     let keep = q.offset.saturating_add(100);
     let mut include = |row: Value| {
         if q.filter.is_empty() || q.filter == "all" || row["kind"] == q.filter {
             total += 1;
+            folders += usize::from(row["kind"] == "folder");
             items.push(row);
             if items.len() > keep.saturating_add(1024) {
                 items.select_nth_unstable_by(keep, compare);
@@ -393,7 +468,9 @@ fn listing(app: &App, u: &User, q: List) -> Api {
 
     let items: Vec<_> = items.into_iter().skip(q.offset).take(100).collect();
     u.current(&app.db())?;
-    Ok(Json(json!({"items":items,"total":total,"pins":pins})))
+    Ok(Json(
+        json!({"items":items,"total":total,"folders":folders,"pins":pins}),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -596,34 +673,13 @@ async fn thumbnail(
     Extension(u): Extension<User>,
     Query(q): Query<Read>,
 ) -> Result<Response> {
-    let permit = app
-        .thumbs
-        .clone()
-        .acquire_owned()
-        .await
-        .map_err(|_| INTERNAL)?;
-    let (f, _) = read_file(&app, &u, &q)?;
-    if kind(&q.path) != "image" || f.metadata()?.len() > 32 * 1024 * 1024 {
-        return Err(BAD);
-    }
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        let mut reader =
-            image::ImageReader::new(std::io::BufReader::new(f)).with_guessed_format()?;
-        let mut limits = image::Limits::default();
-        limits.max_alloc = Some(96 * 1024 * 1024);
-        limits.max_image_width = Some(12000);
-        limits.max_image_height = Some(12000);
-        reader.limits(limits);
-        let thumb = reader.decode().map_err(|_| BAD)?.thumbnail(512, 320);
-        let mut out = std::io::Cursor::new(Vec::new());
-        thumb
-            .write_to(&mut out, image::ImageFormat::Png)
-            .map_err(|_| BAD)?;
-        Ok(([(header::CONTENT_TYPE, "image/png")], out.into_inner()).into_response())
-    })
-    .await
-    .map_err(|_| INTERNAL)?
+    let (f, tag) = read_file(&app, &u, &q)?;
+    let video = match kind(&q.path) {
+        "video" => true,
+        "image" => false,
+        _ => return Err(BAD),
+    };
+    thumbnails::render(app, u, f, tag, video).await
 }
 
 #[cfg(test)]

@@ -77,8 +77,10 @@ impl Transfer {
     fn complete(&self, app: &App, u: &User) -> Result<()> {
         let (r, p) = self.check(app, u)?;
         r.rename(&self.temp(), p)?;
+        // Directory copies have no upfront size. Their byte count comes from tick().
         app.db().execute(
-            "UPDATE transfers SET status='done',updated=?1,offset=size WHERE id=?2",
+            "UPDATE transfers SET status='done',updated=?1,
+                size=max(size,offset),offset=max(size,offset) WHERE id=?2",
             params![now(), self.id],
         )?;
         Ok(())
