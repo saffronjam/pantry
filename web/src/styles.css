@@ -339,6 +339,7 @@ h1 {
 }
 .search kbd {
   font-family: var(--mono);
+  white-space: nowrap;
   line-height: 19px;
   border: 1px solid var(--stroke);
   border-bottom-width: 2px;

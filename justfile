@@ -25,7 +25,7 @@ build: web
 
 fmt:
     cargo fmt
-    bun fmt tests/browser.mjs
+    bun fmt tests/*.mjs docs/images/capture.mjs
     cd web && bun fmt src build.ts
 
 test: web
@@ -33,7 +33,7 @@ test: web
     cd web && bun test src
 
 check: test
-    bun fmt --check tests/browser.mjs
+    bun fmt --check tests/*.mjs docs/images/capture.mjs
     cargo fmt --check
     cargo clippy --locked --all-targets -- -D warnings
     cd web && bun fmt --check src build.ts && bun lint --max-warnings=0 src build.ts && bun check
@@ -41,6 +41,10 @@ check: test
 e2e: web
     cargo build --locked
     bun run tests/browser.mjs
+
+readme: web
+    cargo build --locked
+    bun run docs/images/capture.mjs
 
 image:
     podman build -t pantry:local .

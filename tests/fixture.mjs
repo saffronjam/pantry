@@ -1,0 +1,85 @@
+import { chromium } from "../web/node_modules/playwright-core/index.mjs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import assert from "node:assert/strict";
+
+const pantry = process.env.PANTRY_TEST_BIN || "target/debug/pantry";
+export const dir = mkdtempSync(tmpdir() + "/pantry-check-");
+for (const name of ["media", "backups", "data"]) mkdirSync(dir + "/" + name);
+const port = process.env.TEST_PORT || "43172";
+export const url = "http://localhost:" + port;
+const config = dir + "/test.toml";
+writeFileSync(
+  config,
+  readFileSync("dev.toml", "utf8")
+    .replaceAll("ROOT", dir)
+    .replaceAll("4174", port),
+);
+let server;
+const env = { ...process.env, PANTRY_CONFIG: config };
+
+export function cli(...args) {
+  return Bun.spawnSync([pantry, ...args], { env });
+}
+
+export async function start(fresh) {
+  server = Bun.spawn([pantry], {
+    env,
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  let out = "";
+  for await (const b of server.stdout) {
+    out += new TextDecoder().decode(b);
+    if (out.includes("Pantry ready")) break;
+  }
+  assert(out.includes("Pantry ready"));
+  const key = out.match(/minutes\): (\w+)/)?.[1];
+  assert.equal(!!key, fresh);
+  return key;
+}
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME || "/usr/bin/google-chrome",
+});
+export const errors = [];
+export async function device(options = {}) {
+  const p = await browser.newPage({
+    viewport: { width: 1344, height: 824 },
+    ...options,
+  });
+  p.on("pageerror", (e) => {
+    errors.push(e);
+    console.error(e.message);
+  });
+  p.setDefaultTimeout(7500);
+  const c = await p.context().newCDPSession(p);
+  await c.send("WebAuthn.enable");
+  await c.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  return p;
+}
+
+export async function stop() {
+  server?.kill();
+  await server?.exited;
+}
+
+export async function cleanup() {
+  await stop();
+  await browser.close();
+  rmSync(dir, { recursive: true, force: true });
+}

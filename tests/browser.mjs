@@ -1,4 +1,13 @@
-import { chromium } from "../web/node_modules/playwright-core/index.mjs";
+import {
+  cleanup,
+  cli,
+  device,
+  dir,
+  errors,
+  start,
+  stop,
+  url,
+} from "./fixture.mjs";
 import {
   existsSync,
   utimesSync,
@@ -6,26 +15,11 @@ import {
   writeFileSync,
   readFileSync,
   copyFileSync,
-  mkdtempSync,
-  rmSync,
   truncateSync,
   symlinkSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
 import { Database } from "bun:sqlite";
-const pantry = process.env.PANTRY_TEST_BIN || "target/debug/pantry";
-const dir = mkdtempSync(tmpdir() + "/pantry-check-");
-for (const name of ["media", "backups", "data"]) mkdirSync(dir + "/" + name);
-const port = process.env.TEST_PORT || "43172";
-const url = "http://localhost:" + port;
-const config = dir + "/test.toml";
-writeFileSync(
-  config,
-  readFileSync("dev.toml", "utf8")
-    .replaceAll("ROOT", dir)
-    .replaceAll("4174", port),
-);
 writeFileSync(
   dir + "/media/Bakery.json",
   JSON.stringify(
@@ -111,48 +105,6 @@ for (const [i, name] of [
 ].entries()) {
   const time = now - i * 43200;
   utimesSync(dir + "/media/" + name, time, time);
-}
-let server;
-async function start(fresh) {
-  server = Bun.spawn([pantry], {
-    env: { ...process.env, PANTRY_CONFIG: config },
-    stdout: "pipe",
-    stderr: "inherit",
-  });
-  let out = "";
-  for await (const b of server.stdout) {
-    out += new TextDecoder().decode(b);
-    if (out.includes("Pantry ready")) break;
-  }
-  assert(out.includes("Pantry ready"));
-  const key = out.match(/minutes\): (\w+)/)?.[1];
-  assert.equal(!!key, fresh);
-  return key;
-}
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME || "/usr/bin/google-chrome",
-});
-const errors = [];
-async function device() {
-  const p = await browser.newPage({ viewport: { width: 1344, height: 824 } });
-  p.on("pageerror", (e) => {
-    errors.push(e);
-    console.error(e.message);
-  });
-  p.setDefaultTimeout(7500);
-  const c = await p.context().newCDPSession(p);
-  await c.send("WebAuthn.enable");
-  await c.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-    },
-  });
-  return p;
 }
 const p = await device();
 const btn = (s, pg = p) => pg.getByRole("button", { name: s, exact: true });
@@ -571,8 +523,7 @@ try {
     });
   assert.equal((await patch(0, "abc")).status, 204);
   assert.equal((await patch(0, "abc")).status, 409);
-  server.kill();
-  await server.exited;
+  await stop();
   await start(false);
   assert.equal((await call(p, path, "HEAD")).offset, "3");
   assert.equal((await patch(3, "def")).status, 204);
@@ -908,10 +859,7 @@ try {
     await replacement.getByText(/Match code/).innerText()
   ).match(/\d{10}/)[0];
   assert.equal((await call(replacement, "me")).status, 401);
-  const recover = () =>
-    Bun.spawnSync([pantry, "recover", "alex", recovery], {
-      env: { ...process.env, PANTRY_CONFIG: config },
-    }).exitCode;
+  const recover = () => cli("recover", "alex", recovery).exitCode;
   assert.equal(recover(), 0);
   assert.notEqual(recover(), 0);
   assert.equal((await call(p, "me")).status, 401);
@@ -948,8 +896,5 @@ try {
   await shot("failure");
   throw e;
 } finally {
-  server?.kill();
-  await server?.exited;
-  await browser.close();
-  rmSync(dir, { recursive: true, force: true });
+  await cleanup();
 }

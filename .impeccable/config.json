@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "geist",
+        "createdAt": "2026-12-19T16:20:49.235Z",
+        "reason": "Agent: Pantry pairs self-hosted Geist for dense file listings with Pixelify Sans for the brand in both the reference mock and the shipped UI."
+      }
+    ]
+  }
+}

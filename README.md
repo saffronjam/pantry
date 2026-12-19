@@ -2,7 +2,7 @@
 <h1 align="center">Pantry</h1>
 <p align="center">A self-hosted file browser for your network, with passkey sign-in and previews for large files.</p>
 
-![Pantry showing folders, photos, music, video and source code](docs/images/hero.png)
+![Pantry in dark mode showing folders, photos, music, video and source code](docs/images/hero.png)
 
 ## Install
 

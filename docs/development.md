@@ -21,6 +21,7 @@ For video thumbnails, install FFmpeg with the `fd:` input protocol. The browser 
 | `just check` | Run Rust and inspector tests, Clippy, formatting, Bun lint and type checking. |
 | `just e2e` | Exercise a temporary server in Chrome with virtual passkeys. Set `CHROME` to override the browser path. Set `PANTRY_TEST_BIN` to run a packaged build with H.264 thumbnails. |
 | `just image` | Build the deployment image locally with Podman. |
+| `just readme` | Regenerate the dark-mode screenshot in `docs/images/hero.png` using Chrome. |
 | `just mock` | Run the [standalone prototype](../mock/README.md) at [127.0.0.1:4173](http://127.0.0.1:4173). |
 
 ## Layout
@@ -31,3 +32,5 @@ For video thumbnails, install FFmpeg with the `fd:` input protocol. The browser 
 - `tests/browser.mjs` creates its own accounts and files. It uses sample media from `mock/assets`. The production image excludes the prototype and fixtures.
 
 The browser test includes a valid 60 MB JSON document and a sparse 3 GiB fixture with a JSON prefix to check the initial byte range. It never uses the development database.
+
+The [README capture](images/capture.mjs) shares the browser test's temporary server and virtual passkey. It uses [sample media](../mock/README.md#sample-media), a fixed clock, sample disk usage and the supplied video poster. The rounded frame and checkered background appear only in the screenshot.
