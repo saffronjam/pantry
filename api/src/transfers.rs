@@ -1,0 +1,391 @@
+use super::*;
+use auth::User;
+use axum::{
+    Extension,
+    body::Bytes,
+    extract::{DefaultBodyLimit, Path},
+    routing::head,
+};
+use std::io::{Read, Seek, SeekFrom, Write};
+use storage::{Root, resolve, version};
+
+pub fn routes() -> Router<App> {
+    Router::new()
+        .route("/transfers", get(list).post(create))
+        .route(
+            "/transfers/{id}",
+            head(offset)
+                .patch(append)
+                .delete(cancel)
+                .layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
+}
+#[derive(Deserialize)]
+struct Begin {
+    dest: String,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    size: u64,
+    #[serde(default)]
+    version: String,
+}
+struct Transfer {
+    id: String,
+    owner: String,
+    source: String,
+    dest: String,
+    size: u64,
+    offset: u64,
+    status: String,
+    epoch: i64,
+    version: String,
+}
+fn find(db: &Connection, id: &str) -> Result<Transfer> {
+    Ok(db.query_row(
+        "SELECT id,owner,source,dest,size,offset,status,epoch,version FROM transfers WHERE id=?1",
+        [id],
+        |r| {
+            Ok(Transfer {
+                id: r.get(0)?,
+                owner: r.get(1)?,
+                source: r.get(2)?,
+                dest: r.get(3)?,
+                size: r.get::<_, i64>(4)? as u64,
+                offset: r.get::<_, i64>(5)? as u64,
+                status: r.get(6)?,
+                epoch: r.get(7)?,
+                version: r.get(8)?,
+            })
+        },
+    )?)
+}
+impl Transfer {
+    fn temp(&self) -> String {
+        format!(".pantry/{}", self.id)
+    }
+    fn check<'a>(&'a self, app: &'a App, u: &User) -> Result<(&'a Root, &'a str)> {
+        if self.owner != u.id || self.epoch != u.epoch {
+            return Err(DENIED);
+        }
+        u.current(&app.db())?;
+        if !self.source.is_empty() {
+            resolve(app, u, &self.source, false)?;
+        }
+        resolve(app, u, &self.dest, true)
+    }
+    fn complete(&self, app: &App, u: &User) -> Result<()> {
+        let (r, p) = self.check(app, u)?;
+        r.rename(&self.temp(), p)?;
+        app.db().execute(
+            "UPDATE transfers SET status='done',updated=?1,offset=size WHERE id=?2",
+            params![now(), self.id],
+        )?;
+        Ok(())
+    }
+}
+async fn list(State(app): State<App>, Extension(u): Extension<User>) -> Api {
+    let db = app.db();
+    u.current(&db)?;
+    let mut stmt = db.prepare(
+        "SELECT id FROM transfers WHERE owner=?1 AND epoch=?2 ORDER BY updated DESC LIMIT 200",
+    )?;
+    let mut out = vec![];
+    for id in stmt.query_map(params![u.id, u.epoch], |r| r.get::<_, String>(0))? {
+        let t = find(&db, &id?)?;
+        if resolve(&app, &u, &t.dest, true).is_ok()
+            && (t.source.is_empty() || resolve(&app, &u, &t.source, false).is_ok())
+        {
+            out.push(json!({"id":t.id,"source":t.source,"dest":t.dest,"size":t.size,"offset":t.offset,"status":t.status,"version":t.version}));
+        }
+    }
+    Ok(Json(json!(out)))
+}
+async fn create(
+    State(app): State<App>,
+    Extension(u): Extension<User>,
+    Json(q): Json<Begin>,
+) -> Api {
+    let _write = app.writes.lock().await;
+    u.current(&app.db())?;
+    let (r, p) = resolve(&app, &u, &q.dest, true)?;
+    if p.is_empty() {
+        return Err(DENIED);
+    }
+    if r.open(p).is_ok() {
+        return Err(CONFLICT);
+    }
+    let parent = p.rsplit_once('/').map_or("", |x| x.0);
+    if !r.open(parent)?.metadata()?.is_dir() {
+        return Err(BAD);
+    }
+    let mut t = Transfer {
+        id: token(),
+        owner: u.id.clone(),
+        source: q.source,
+        dest: q.dest,
+        size: q.size,
+        offset: 0,
+        status: "upload".into(),
+        epoch: u.epoch,
+        version: q.version,
+    };
+    if t.version.len() > 256 || t.size > i64::MAX as u64 {
+        return Err(BAD);
+    }
+    if !t.source.is_empty() {
+        if t.dest.starts_with(&format!("{}/", t.source)) {
+            return Err(BAD);
+        }
+        let (src, path) = resolve(&app, &u, &t.source, false)?;
+        if path.is_empty() {
+            return Err(DENIED);
+        }
+        let file = src.open(path)?;
+        t.size = if file.metadata()?.is_file() {
+            file.metadata()?.len()
+        } else {
+            0
+        };
+        t.version = version(&file)?;
+        t.status = "queued".into();
+    }
+    app.db().execute(
+        "INSERT INTO transfers VALUES(?1,?2,?3,?4,?5,0,?6,?7,?8,?9)",
+        params![
+            t.id,
+            t.owner,
+            t.source,
+            t.dest,
+            t.size as i64,
+            t.status,
+            now(),
+            t.epoch,
+            t.version
+        ],
+    )?;
+    if t.source.is_empty() {
+        r.create(&t.temp())?;
+        if t.size == 0 {
+            t.complete(&app, &u)?;
+        }
+    }
+    Ok(Json(json!({"id":t.id})))
+}
+fn progress(t: &Transfer, code: u16) -> Response {
+    Response::builder()
+        .status(code)
+        .header("upload-offset", t.offset)
+        .header("upload-length", t.size)
+        .header("tus-resumable", "1.0.0")
+        .body(Body::empty())
+        .unwrap()
+}
+async fn offset(
+    State(app): State<App>,
+    Extension(u): Extension<User>,
+    Path(id): Path<String>,
+) -> Result<Response> {
+    let t = find(&app.db(), &id)?;
+    t.check(&app, &u)?;
+    Ok(progress(&t, 200))
+}
+async fn append(
+    State(app): State<App>,
+    Extension(u): Extension<User>,
+    Path(id): Path<String>,
+    h: HeaderMap,
+    bytes: Bytes,
+) -> Result<Response> {
+    let _write = app.writes.lock().await;
+    let mut t = find(&app.db(), &id)?;
+    let (r, _) = t.check(&app, &u)?;
+    let offset = h
+        .get("upload-offset")
+        .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
+        .ok_or(BAD)?;
+    if h.get("content-type")
+        .is_none_or(|v| v != "application/offset+octet-stream")
+        || bytes.is_empty()
+    {
+        return Err(BAD);
+    }
+    if t.status != "upload" || t.offset != offset || offset + bytes.len() as u64 > t.size {
+        return Err(CONFLICT);
+    }
+    let mut f = r.writer(&t.temp())?;
+    let end = tokio::task::spawn_blocking(move || -> std::io::Result<u64> {
+        if f.metadata()?.len() < offset {
+            return Err(std::io::Error::other("Incomplete staging file"));
+        }
+        f.set_len(offset)?;
+        f.seek(SeekFrom::Start(offset))?;
+        f.write_all(&bytes)?;
+        f.sync_data()?;
+        Ok(offset + bytes.len() as u64)
+    })
+    .await
+    .map_err(|_| INTERNAL)??;
+    t.offset = end;
+    if end == t.size {
+        t.complete(&app, &u)?
+    } else {
+        app.db().execute(
+            "UPDATE transfers SET offset=?1,updated=?2 WHERE id=?3",
+            params![end as i64, now(), id],
+        )?;
+    }
+    Ok(progress(&t, 204))
+}
+async fn cancel(
+    State(app): State<App>,
+    Extension(u): Extension<User>,
+    Path(id): Path<String>,
+) -> Api {
+    let _write = app.writes.lock().await;
+    let t = find(&app.db(), &id)?;
+    let (r, _) = t.check(&app, &u)?;
+    app.db()
+        .execute("DELETE FROM transfers WHERE id=?1", [&id])?;
+    if t.status != "done" && t.status != "running" && r.open(&t.temp()).is_ok() {
+        r.remove(&t.temp())?
+    }
+    Ok(Json(json!({})))
+}
+
+// Only the worker publishes copies. Partial trees stay in the private staging directory.
+struct CopyJob<'a> {
+    app: &'a App,
+    t: &'a Transfer,
+    u: &'a User,
+    source: &'a Root,
+    dest: &'a Root,
+}
+impl CopyJob<'_> {
+    fn tick(&self, n: usize) -> Result<()> {
+        let db = self.app.db();
+        self.u.current(&db)?;
+        if db.execute(
+            "UPDATE transfers SET offset=offset+?1,updated=?2 WHERE id=?3 AND status='running'",
+            params![n as i64, now(), self.t.id],
+        )? != 1
+        {
+            return Err(CONFLICT);
+        }
+        Ok(())
+    }
+    fn copy(&self, from: &str, to: &str, depth: u32) -> Result<()> {
+        if depth > 128 {
+            return Err(BAD);
+        }
+        self.tick(0)?;
+        let mut src = self.source.open(from)?;
+        let prior = version(&src)?;
+        if depth == 0 && prior != self.t.version {
+            return Err(CONFLICT);
+        }
+        if src.metadata()?.is_dir() {
+            self.dest.mkdir(to)?;
+            for name in self.source.children(from)? {
+                self.copy(
+                    &format!("{from}/{name}"),
+                    &format!("{to}/{name}"),
+                    depth + 1,
+                )?;
+            }
+        } else {
+            let mut dest = self.dest.create(to)?;
+            let mut buf = vec![0; 1024 * 1024];
+            loop {
+                let n = src.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                dest.write_all(&buf[..n])?;
+                self.tick(n)?;
+            }
+            dest.sync_all()?;
+        }
+        if prior != version(&src)? {
+            return Err(CONFLICT);
+        }
+        Ok(())
+    }
+}
+fn run(app: &App, t: &Transfer) -> Result<()> {
+    let grants: String =
+        app.db()
+            .query_row("SELECT grants FROM users WHERE id=?1", [&t.owner], |r| {
+                r.get(0)
+            })?;
+    let u = User {
+        id: t.owner.clone(),
+        epoch: t.epoch,
+        grants: serde_json::from_str(&grants)?,
+        admin: false,
+        sid: String::new(),
+        name: String::new(),
+    };
+    let (dest, _) = t.check(app, &u)?;
+    let (source, p) = resolve(app, &u, &t.source, false)?;
+    if dest.open(&t.temp()).is_ok() {
+        dest.remove(&t.temp())?
+    }
+    CopyJob {
+        app,
+        t,
+        u: &u,
+        source,
+        dest,
+    }
+    .copy(p, &t.temp(), 0)?;
+    let _write = app.writes.blocking_lock();
+    if find(&app.db(), &t.id)?.status != "running" {
+        return Err(CONFLICT);
+    }
+    t.complete(app, &u)
+}
+fn next(app: &App) -> Result<bool> {
+    let t = {
+        let db = app.db();
+        let id: Option<String> = db
+            .query_row(
+                "SELECT id FROM transfers WHERE status='queued' ORDER BY updated LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(id) = id else { return Ok(false) };
+        db.execute(
+            "UPDATE transfers SET status='running',offset=0 WHERE id=?1",
+            [&id],
+        )?;
+        find(&db, &id)?
+    };
+    if run(app, &t).is_err() {
+        if let Some(root) = app.roots.get(t.dest.split('/').next().unwrap())
+            && root.access() == "write"
+            && root.open(&t.temp()).is_ok()
+        {
+            let _ = root.remove(&t.temp());
+        }
+        app.db()
+            .execute("UPDATE transfers SET status='failed' WHERE id=?1", [&t.id])?;
+    }
+    Ok(true)
+}
+pub async fn worker(app: App) {
+    let _ = app.db().execute(
+        "UPDATE transfers SET status='queued' WHERE status='running'",
+        [],
+    );
+    loop {
+        let server = app.clone();
+        if !matches!(
+            tokio::task::spawn_blocking(move || next(&server)).await,
+            Ok(Ok(true))
+        ) {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+    }
+}

@@ -1,0 +1,7 @@
+*
+!Cargo.toml
+!Cargo.lock
+!api/
+!web/
+web/dist/
+web/node_modules/

@@ -1,0 +1,10 @@
+/target/
+/.local/
+node_modules/
+dist/
+.env
+*.db*
+
+/pantry.toml
+*.sqlite*
+.env.*

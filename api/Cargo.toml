@@ -1,0 +1,24 @@
+[package]
+name = "pantry"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+tokio-util = {version = "0.7", features = ["io"]}
+tower-http = {version = "0.6", features = ["set-header"]}
+webauthn-rs = "0.6"
+rusqlite = {version = "0.38", features = ["bundled","backup"]}
+serde = {version = "1", features = ["derive"]}
+serde_json = "1"
+toml = "1"
+rustix = {version = "1",features=["fs"]}
+sha2 = "0.10"
+rand = "0.9"
+include_dir = "0.7"
+mime_guess = "2"
+anyhow = "1"
+image = { version = "0.25",default-features=false,features=["jpeg","png","webp"] }
+[dev-dependencies]
+tempfile="3"

@@ -1,0 +1,69 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pantry
+  labels:
+    app.kubernetes.io/name: pantry
+    app.kubernetes.io/component: file-manager
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pantry
+      app.kubernetes.io/component: file-manager
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pantry
+        app.kubernetes.io/component: file-manager
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pantry
+          image: ghcr.io/saffronjam/pantry:0.1.0
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 1Gi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /etc/pantry
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: pantry-config
+        - name: data
+          persistentVolumeClaim:
+            claimName: pantry-data

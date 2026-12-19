@@ -1,0 +1,15 @@
+origin="http://localhost:4174"
+listen="127.0.0.1:4174"
+database="ROOT/data/pantry.db"
+
+[[locations]]
+id="media"
+name="Media"
+path="ROOT/media"
+access="read-write"
+
+[[locations]]
+id="backups"
+name="Backups"
+path="ROOT/backups"
+access="read-only"
