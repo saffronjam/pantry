@@ -272,9 +272,15 @@ input {
   width: 42%;
 }
 .account {
-  padding: 17px 19px 18px 26px;
+  padding: 15px 19px 9px 26px;
   border-top: 1px solid var(--edge);
   gap: 8px;
+}
+.build-version {
+  color: var(--secondary);
+  font: 11px/1.4 var(--mono);
+  text-align: center;
+  padding: 0 12px 12px;
 }
 .avatar {
   display: grid;
@@ -934,24 +940,100 @@ h1 {
 .drawer aside {
   width: min(300px, 85vw);
 }
-.toast {
-  overflow-wrap: anywhere;
+.notices {
   position: fixed;
   bottom: 30px;
   left: 50%;
   transform: translateX(-50%);
+  z-index: 40;
+  pointer-events: none;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+}
+.notices[data-lifted] {
+  bottom: 86px;
+}
+.notices > * {
+  pointer-events: auto;
+  box-shadow: var(--elevated);
+  border-radius: 10px;
+}
+.toast {
   background: var(--ink);
   color: var(--canvas);
   font-size: 13px;
   padding: 13px 20px;
-  box-shadow: var(--elevated);
-  border-radius: 10px;
-  z-index: 65;
-  width: max-content;
-  max-width: 90vw;
+  max-width: min(460px, 90vw);
 }
-.toast[data-lifted] {
-  bottom: 86px;
+.upload-toast {
+  width: min(348px, calc(100vw - 32px));
+  background: var(--button);
+  border: 1px solid var(--stroke);
+  overflow: hidden;
+}
+.upload-total,
+.upload-toast li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+}
+.upload-total {
+  position: relative;
+  min-height: 60px;
+  font-weight: 560;
+}
+.upload-total:has(button):hover {
+  background: var(--hover);
+}
+.upload-total button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.upload-total button svg {
+  position: absolute;
+  top: calc(50% - 9px);
+  right: 14px;
+}
+.upload-total button + small {
+  margin-right: 28px;
+}
+.upload-toast ul {
+  max-height: min(38dvh, 248px);
+  overflow-y: auto;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--stroke);
+  background: var(--surface);
+}
+.upload-toast li {
+  min-height: 40px;
+  font-size: 13px;
+  padding-left: 22px;
+}
+.upload-toast small {
+  margin-left: auto;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.upload-ring {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.upload-ring svg {
+  grid-area: 1 / 1;
+}
+.upload-ring[data-done] {
+  color: var(--str);
+}
+.upload-ring circle {
+  transition: stroke-dashoffset 200ms linear;
 }
 .inspector .pending-note {
   position: absolute;
@@ -2056,6 +2138,7 @@ h1 {
   background: var(--soft);
 }
 .browse article[data-drop],
+.nav-item[data-drop],
 .app [data-drag-over] {
   outline: 2px dashed var(--accent);
   outline-offset: 3px;
@@ -2077,8 +2160,7 @@ h1 {
   border-bottom: 1px solid var(--edge);
   margin-bottom: 5px;
 }
-.selection-bar,
-.drop-tip {
+.selection-bar {
   position: fixed;
   bottom: 22px;
   align-self: center;
@@ -2102,15 +2184,36 @@ h1 {
   margin-right: 4px;
 }
 .drop-tip {
+  position: fixed;
+  inset: 10px;
+  border-radius: 14px;
+  border: 2px dashed var(--accent);
+  background: color-mix(in srgb, var(--soft) 22%, transparent);
   pointer-events: none;
   z-index: 32;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 13px 18px;
-  max-width: 90%;
-  background: var(--soft);
+  display: grid;
+  justify-items: center;
+  align-items: end;
+  padding-bottom: 5dvh;
+}
+.drop-prompt {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  max-width: min(420px, 88vw);
+  padding: 16px 22px;
+  border-radius: 12px;
+  border: 1px solid var(--brand);
+  background: var(--button);
+  box-shadow: var(--elevated);
+  font-size: 13px;
+}
+.drop-prompt > svg {
   color: var(--accent);
-  overflow-wrap: anywhere;
+}
+.drop-prompt strong {
+  font-size: 17px;
+  font-weight: 600;
 }
 
 .modal:has(.destination) {

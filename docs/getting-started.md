@@ -21,14 +21,16 @@ Changing access signs that user out. Sessions expire after 24 hours of inactivit
 
 ## Browse and transfer files
 
+Choose the location that opens under **My files** in **Settings → Account settings**. The choice follows your account. Other locations appear separately in the sidebar. Anyone else with access to the same location can still see its files.
+
 Folder URLs work with bookmarks, reload and browser history. Use **Ctrl K** to search and **Space** on a focused file for a quick look. Open a file for a [preview](previews.md).
 
 - Right-click empty space to upload files or a folder, or to create a folder. Right-click an item for the same actions as **…**.
 - Drag a rectangle around items, use **Ctrl** or **⌘** to toggle individual items, or **Shift** to select a range. **Ctrl A** selects the current page. Right-click the selection for group actions.
 - Choose **Copy to…** or **Move to…**, open a destination folder and select **Copy here** or **Move here**. Use the folder-plus button to create a folder there. For one item, the pencil lets you change its name.
-- Drop files or folders from your computer onto a writable folder. Folder drops preserve the hierarchy, including empty folders when supported by the browser. Pantry refuses to overwrite an existing destination.
-- Drag a selection onto a folder to move it. Hold **Ctrl** or **Alt** to copy. Dragging between locations or from a read-only source always copies.
-- Open **Transfers** for progress on uploads and server copies. Pause and resume an upload in the same tab, or pick the original file to resume after a reload.
+- Drop files or folders from your computer onto a writable folder or sidebar location. Folder drops preserve the hierarchy, including empty folders when supported by the browser. Duplicate uploads keep both files as `photo.jpg`, `photo (copy).jpg`, `photo (copy 2).jpg` and so on.
+- Drag a selection onto a folder or sidebar location to move it. Hold **Ctrl** or **Alt** to copy. Dragging between locations or from a read-only source always copies.
+- Expand the upload progress message to see individual files. Open **Transfers** to pause or resume an upload and track server copies. After reloading, choose **Resume** and pick the original file. A new drop always starts a separate upload.
 
 ## Storage and Trash
 

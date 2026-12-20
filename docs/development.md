@@ -12,6 +12,8 @@ Open [localhost:4174](http://localhost:4174). The first run creates isolated med
 
 For video thumbnails, install FFmpeg with the `fd:` input protocol. The browser test also needs FFmpeg with the libvpx encoder to create its MKV sample. The container includes FFmpeg.
 
+The sidebar shows `local` in development. `just build`, `just image` and the release workflow embed the version from `git describe --tags --match 'v[0-9]*' --always`. A tagged build shows `v0.1.3`, for example, and a later build might show `v0.1.3-2-gabc1234`. When building directly with Docker or Podman, pass `--build-arg PANTRY_VERSION="$(git describe --tags --match 'v[0-9]*' --always)"`.
+
 ## Commands
 
 | Command | What it does |

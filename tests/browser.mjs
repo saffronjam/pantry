@@ -173,7 +173,71 @@ try {
     403,
   );
   await click("Sign in with passkey");
+  await p.getByText("This folder is empty").waitFor();
+  const myFiles = p
+    .locator(".sidebar")
+    .getByRole("button", { name: "My files", exact: true });
+  assert.equal(await myFiles.getAttribute("data-folder"), "files");
+  assert.equal(await btn("General").count(), 0);
+  const sidebarDrop = async (item, target) => {
+    const box = await btn("Open " + item).boundingBox();
+    const over = await btn(target).boundingBox();
+    await p.mouse.move(box.x + 30, box.y + 30);
+    await p.mouse.down();
+    await p.mouse.move(over.x + over.width / 2, over.y + over.height / 2, {
+      steps: 10,
+    });
+    await p.waitForFunction(
+      () =>
+        Number(
+          getComputedStyle(document.querySelector(".drag-preview")).opacity,
+        ) < 0.4,
+    );
+    assert.equal(await btn(target).getAttribute("data-drag-over"), "");
+    await shot("sidebar-" + target);
+    await p.mouse.up();
+    await p.locator(".drag-preview").waitFor({ state: "detached" });
+  };
+  await click("Media");
   await btn("Open Bakery.json").waitFor();
+  await sidebarDrop("Bakery.json", "My files");
+  await p.getByText("Copy queued in Transfers").waitFor();
+  await myFiles.click();
+  await p.getByRole("heading", { name: "My files" }).waitFor();
+  await btn("Open Bakery.json").waitFor();
+  assert.deepEqual(
+    readFileSync(dir + "/files/Bakery.json"),
+    readFileSync(dir + "/media/Bakery.json"),
+  );
+  await click("Backups");
+  await btn("Open test.txt").waitFor();
+  await sidebarDrop("test.txt", "Media");
+  await click("Media");
+  await p.getByRole("heading", { name: "Media" }).waitFor();
+  await btn("Open test.txt").waitFor();
+  assert.equal(
+    readFileSync(dir + "/media/test.txt", "utf8"),
+    "backup contents",
+  );
+  await myFiles.click();
+  await click("Settings");
+  await p.getByRole("menuitem", { name: "Account settings" }).click();
+  await click("My files location: General");
+  await p.getByRole("menuitem", { name: "Media", exact: true }).click();
+  await btn("My files location: Media").waitFor();
+  await click("Close");
+  await p.reload();
+  await btn("General").waitFor();
+  assert.equal(await btn("Media").count(), 0);
+  assert.equal(await myFiles.getAttribute("data-folder"), "media");
+  console.log(
+    "My files configuration, account preference and sidebar drop targets passed",
+  );
+  await btn("Open Bakery.json").waitFor();
+  assert.equal(
+    await p.locator(".build-version").textContent(),
+    process.env.PANTRY_VERSION || "local",
+  );
   console.log("First administrator and passkey login passed");
   await p.waitForFunction(
     () => document.querySelector(".thumb.image img")?.naturalWidth > 0,
@@ -260,7 +324,7 @@ try {
     readFileSync(dir + "/media/alpine.jpg"),
   );
   await p.setViewportSize({ width: 1344, height: 824 });
-  await click("My files");
+  await myFiles.click();
   await click("Actions for Projects");
   await p.getByRole("menuitem", { name: "Move to…" }).click();
   assert(
@@ -361,7 +425,7 @@ try {
   await btn("Open " + folder).waitFor();
   await p.goForward();
   await p.getByText("251", { exact: true }).waitFor();
-  await click("My files");
+  await myFiles.click();
   await btn("Open Bakery.json").waitFor();
   console.log(
     "Loading delay, preview continuity, totals, deep links and history passed",
@@ -506,7 +570,7 @@ try {
   cacheDb.close();
   truncateSync(movie, 1024 ** 3 + 1);
   assert.equal((await p.request.get(url + thumb)).status(), 412);
-  await click("My files");
+  await myFiles.click();
   await btn("Open Bakery.json").waitFor();
   console.log(
     "Player controls, storage summary, MKV poster and invalidation passed",
@@ -528,6 +592,42 @@ try {
   assert.equal((await call(p, path, "HEAD")).offset, "3");
   assert.equal((await patch(3, "def")).status, 204);
   assert.equal(readFileSync(dir + "/media/upload.txt", "utf8"), "abcdef");
+  // Two clients can start before a third writer creates the same destination.
+  const race = await Promise.all(
+    ["a", "b"].map(async (text) => {
+      const { data } = await call(p, "transfers", "POST", {
+        dest: "media/race.txt",
+        size: 1,
+      });
+      return { text, id: data.id };
+    }),
+  );
+  writeFileSync(dir + "/media/race.txt", "original");
+  await Promise.all(
+    race.map(async ({ id, text }) => {
+      const res = await call(p, "transfers/" + id, "PATCH", text, {
+        "Content-Type": "application/offset+octet-stream",
+        "Upload-Offset": "0",
+      });
+      assert.equal(res.status, 204);
+    }),
+  );
+  assert.equal(readFileSync(dir + "/media/race.txt", "utf8"), "original");
+  const history = (await call(p, "transfers")).data;
+  for (const { id, text } of race) {
+    const saved = history.find((t) => t.id === id);
+    assert.match(saved.dest, /^media\/race \(copy( 2)?\)\.txt$/);
+    assert.equal(readFileSync(dir + "/" + saved.dest, "utf8"), text);
+  }
+  assert.equal(
+    (
+      await call(p, "transfers", "POST", {
+        source: "backups/test.txt",
+        dest: "media/race.txt",
+      })
+    ).status,
+    409,
+  );
   const job = await call(p, "transfers", "POST", {
     dest: "media/copy.txt",
     source: "backups/test.txt",
@@ -598,17 +698,23 @@ try {
   writeFileSync(source + "/Nested/plan.txt", "folder drop");
   writeFileSync(dir + "/invoice.txt", "file drop");
   const dnd = await p.context().newCDPSession(p);
-  for (const type of ["dragEnter", "dragOver", "drop"])
-    await dnd.send("Input.dispatchDragEvent", {
-      type,
-      x: 750,
-      y: 680,
-      data: {
-        items: [],
-        files: [source, dir + "/invoice.txt"],
-        dragOperationsMask: 1,
-      },
-    });
+  const dropFiles = async (files) => {
+    const dispatch = (type) =>
+      dnd.send("Input.dispatchDragEvent", {
+        type,
+        x: 750,
+        y: 680,
+        data: { items: [], files, dragOperationsMask: 1 },
+      });
+    await dispatch("dragEnter");
+    await dispatch("dragOver");
+    const tip = p.locator(".drop-tip");
+    await tip.getByText("Drop here to upload").waitFor();
+    await tip.getByText("Documents").waitFor();
+    await dispatch("drop");
+    await tip.waitFor({ state: "detached" });
+  };
+  await dropFiles([source, dir + "/invoice.txt"]);
   await btn("Open invoice.txt").waitFor();
   assert.equal(
     readFileSync(dir + "/media/Documents/On disk/Nested/plan.txt", "utf8"),
@@ -616,6 +722,28 @@ try {
   );
   assert(existsSync(dir + "/media/Documents/On disk/Nested/Empty"));
   console.log("Desktop folder tree and mixed file drop passed");
+  writeFileSync(dir + "/invoice.txt", "second");
+  await dropFiles([dir + "/invoice.txt"]);
+  await btn("Open invoice (copy).txt").waitFor();
+  await p.getByText("Uploaded invoice (copy).txt", { exact: true }).waitFor();
+  writeFileSync(dir + "/invoice.txt", "");
+  await dropFiles([dir + "/invoice.txt"]);
+  await btn("Open invoice (copy 2).txt").waitFor();
+  assert.equal(
+    readFileSync(dir + "/media/Documents/invoice.txt", "utf8"),
+    "file drop",
+  );
+  assert.equal(
+    readFileSync(dir + "/media/Documents/invoice (copy).txt", "utf8"),
+    "second",
+  );
+  assert.equal(
+    readFileSync(dir + "/media/Documents/invoice (copy 2).txt", "utf8"),
+    "",
+  );
+  console.log(
+    "Drop prompt, duplicate and concurrent uploads preserved all file contents",
+  );
   await p.locator('input[type="file"][multiple]').setInputFiles({
     name: "notes.txt",
     mimeType: "text/plain",
@@ -712,7 +840,7 @@ try {
   assert.equal(copied?.status, "done");
   assert.equal(copied.size, "folder drop".length);
   assert.equal(copied.offset, copied.size);
-  await click("My files");
+  await myFiles.click();
   await btn("Open Bakery.json").waitFor();
   await click("Open Documents");
   await click("Open Archive");
@@ -731,7 +859,7 @@ try {
     assert(!existsSync(dir + "/media/Documents/Archive/" + name));
     assert(existsSync(dir + "/media/Documents/Duplicate/Nested/Empty/" + name));
   }
-  await click("My files");
+  await myFiles.click();
   await btn("Open Bakery.json").waitFor();
   const payload = Buffer.alloc(10 * 1024 * 1024, 65);
   let hold = true;
@@ -750,6 +878,18 @@ try {
     mimeType: "audio/wav",
     buffer: payload,
   });
+  const uploadToast = p.getByRole("region", { name: "Upload progress" });
+  const ring = uploadToast.getByRole("progressbar", { name: "Total upload" });
+  await uploadToast.getByText("Field recording.wav").waitFor();
+  assert.equal(await uploadToast.getByRole("button").count(), 0);
+  await p.waitForFunction(
+    () =>
+      Number(
+        document
+          .querySelector(".upload-toast [role=progressbar]")
+          ?.getAttribute("aria-valuenow"),
+      ) >= 40,
+  );
   await click("Transfers");
   await p.getByRole("table", { name: "Transfers" }).waitFor();
   await btn("Pause Field recording.wav").waitFor();
@@ -765,14 +905,30 @@ try {
   );
   await click("Pause Field recording.wav");
   await btn("Resume Field recording.wav").waitFor();
+  await uploadToast.waitFor({ state: "detached" });
   hold = false;
   await shot("transfers");
+  await myFiles.click();
+  await btn("Open Bakery.json").waitFor();
+  const chooseFiles = p.locator('input[type="file"][multiple]');
+  await chooseFiles.setInputFiles({
+    name: "Field recording.wav",
+    mimeType: "audio/wav",
+    buffer: Buffer.from("other file"),
+  });
+  await p.getByText("Uploaded Field recording.wav", { exact: true }).waitFor();
+  await click("Transfers");
   await click("Resume Field recording.wav");
-  await btn("Dismiss Field recording.wav").waitFor();
+  await btn("Dismiss Field recording (copy).wav").waitFor();
   assert.equal(
-    readFileSync(dir + "/media/Field recording.wav").length,
+    readFileSync(dir + "/media/Field recording.wav", "utf8"),
+    "other file",
+  );
+  assert.equal(
+    readFileSync(dir + "/media/Field recording (copy).wav").length,
     payload.length,
   );
+  await click("Dismiss Field recording (copy).wav");
   await click("Dismiss Field recording.wav");
   await p.reload();
   await p.getByRole("table", { name: "Transfers" }).waitFor();
@@ -782,10 +938,57 @@ try {
     await p.locator("main").evaluate((el) => el.scrollWidth === el.clientWidth),
   );
   await p.setViewportSize({ width: 1344, height: 824 });
-  await click("My files");
+  await myFiles.click();
   await btn("Open Bakery.json").waitFor();
   console.log(
     "Transfer table, in-flight pause/resume, dismiss and mobile layout passed",
+  );
+  hold = true;
+  const longName =
+    "December recording from the west coast with a very long filename.wav";
+  await chooseFiles.setInputFiles(
+    ["intro.wav", longName, "outro.wav"].map((name, i) => ({
+      name,
+      mimeType: "audio/wav",
+      buffer: i === 1 ? payload : Buffer.alloc(1024 ** 2),
+    })),
+  );
+  const toggle = btn("Uploading 3 files");
+  await toggle.waitFor();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  await toggle.click();
+  const fileRings = uploadToast.getByRole("list").getByRole("progressbar");
+  await uploadToast.getByText("Done").waitFor();
+  await p.waitForFunction(
+    () =>
+      Number(
+        document
+          .querySelectorAll(".upload-toast li [role=progressbar]")[1]
+          ?.getAttribute("aria-valuenow"),
+      ) >= 40,
+  );
+  const values = await fileRings.evaluateAll((els) =>
+    els.map((el) => Number(el.getAttribute("aria-valuenow"))),
+  );
+  assert.equal(values[0], 100);
+  assert.equal(values[2], 0);
+  assert.equal(
+    Number(await ring.getAttribute("aria-valuenow")),
+    Math.floor((100 + values[1] * 10) / 12),
+  );
+  assert(
+    await uploadToast
+      .getByText(longName)
+      .evaluate((el) => el.scrollWidth > el.clientWidth),
+  );
+  await shot("uploadProgress");
+  await toggle.click();
+  assert.equal(await fileRings.count(), 0);
+  hold = false;
+  await uploadToast.waitFor({ state: "detached" });
+  await p.getByText("Uploaded 3 files").waitFor();
+  console.log(
+    "Upload toast, pause, expandable batch and byte-weighted progress passed",
   );
   await click("Settings");
   await p.getByRole("menuitem", { name: "Account settings" }).click();
@@ -831,6 +1034,16 @@ try {
   await reader.getByLabel("Username").fill("reader");
   await click("Sign in with passkey", reader);
   await btn("Open Bakery.json", reader).waitFor();
+  assert.equal(
+    await btn("My files", reader).getAttribute("data-folder"),
+    "media",
+  );
+  assert.equal(
+    (await call(reader, "account", "POST", { action: "home", id: "files" }))
+      .status,
+    403,
+  );
+  assert.equal((await call(reader, "files?path=files")).status, 403);
   assert.equal(
     (await call(reader, "transfers", "POST", { dest: "media/a", size: 1 }))
       .status,

@@ -239,6 +239,15 @@ async fn main() -> anyhow::Result<()> {
     db.busy_timeout(std::time::Duration::from_secs(5))?;
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
 
+    if let [command, user, location] = &args[..]
+        && command == "grant-admin-location"
+    {
+        let roots = storage::roots(&config)?;
+        let root = roots
+            .get(location)
+            .ok_or_else(|| anyhow::anyhow!("Unknown location"))?;
+        return auth::grant_admin_location(&mut db, &config.origin, user, location, root.access());
+    }
     if !args.is_empty() {
         return auth::command(&mut db, &args);
     }

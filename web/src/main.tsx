@@ -5,7 +5,7 @@ import type { DragEvent } from "react";
 import { currentRoute, routePath } from "./routes";
 import { useDelayed } from "./loading";
 import { Gate, Account } from "./account";
-import { api, ceremony, describe, type Me } from "./api";
+import { api, ceremony, describe, homeLocation, type Me } from "./api";
 import { useTransfers } from "./transfers";
 import { ChooseDestination, type Destination } from "./destination";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -30,6 +30,7 @@ import {
   Search,
   SlidersHorizontal,
   Upload,
+  WarningDiamond,
 } from "pixelarticons/react";
 import {
   prepare,
@@ -62,7 +63,12 @@ type Listing = {
   folders: number;
   pins: Entry[];
 };
-type Snapshot = Listing & { where: string; page: number; problem?: string };
+type Snapshot = Listing & {
+  where: string;
+  path: string;
+  page: number;
+  problem?: string;
+};
 function App({ me, refresh }: { me: Me; refresh: () => void }) {
   const [route, setRoute] = useState(currentRoute);
   const [listing, setListing] = useState<Snapshot>();
@@ -77,8 +83,8 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   const [pending, setPending] = useState<AbortController>();
   const slow = useDelayed(pending);
   const reload = () => update((s) => s + 1);
-  const transfers = useTransfers(showTransfers, reload, (message) =>
-    setNotice({ message }),
+  const transfers = useTransfers(showTransfers, reload, (message, failed) =>
+    setNotice({ message, failed }),
   );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Kind | "all">("all");
@@ -104,12 +110,16 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
     setQuick(quickLook);
     setPreview(id);
   }
-  const [dropTarget, setDropTarget] = useState<string>();
+  const [dropTarget, setDropTarget] = useState<{
+    id: string;
+    direct: boolean;
+  }>();
   const [storageOpen, setStorageOpen] = useState(false);
   const folderInput = useRef<HTMLInputElement>(null);
   const [prompt, setPrompt] = useState<PromptState>();
   const [notice, setNotice] = useState<{
     message: string;
+    failed?: boolean;
     undo?: () => void;
   }>();
   const input = useRef<HTMLInputElement>(null);
@@ -117,18 +127,21 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   const main = useRef<HTMLDivElement>(null);
 
   const searching = !!query.trim();
-  const destination = route === "home" ? me.locations[0]?.id || "" : route;
-  const switching = route !== where;
+  const home = homeLocation(me)?.id ?? "";
+  const destination = route === "home" ? home : route;
+  const switching =
+    route !== where || (!!listing && route === "home" && listing.path !== home);
   const path = where.split("/").map((_, i, a) => a.slice(0, i + 1).join("/"));
   const label = (id: string) =>
-    Object.hasOwn(sections, id)
-      ? sections[id]
-      : (me.locations.find((l) => l.id === id)?.name ?? id.split("/").at(-1)!);
+    id === home
+      ? sections.home
+      : Object.hasOwn(sections, id)
+        ? sections[id]
+        : (me.locations.find((l) => l.id === id)?.name ??
+          id.split("/").at(-1)!);
   const writable = (id: string) =>
     me.locations.some((r) => r.id === id.split("/")[0] && r.access === "write");
-  const showActions =
-    !searching &&
-    writable(where === "home" ? me.locations[0]?.id || "" : where);
+  const showActions = !searching && writable(where === "home" ? home : where);
   const readonly = switching || !showActions;
   const filtered = items;
   const folders = items.filter((f) => f.kind === "folder");
@@ -138,7 +151,8 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   const canEdit = selected.every((f) => writable(f.parent));
   const index = files.findIndex((f) => f.id === preview);
   const active = files[index];
-  const error = (err: unknown) => setNotice({ message: describe(err) });
+  const error = (err: unknown) =>
+    setNotice({ message: describe(err), failed: true });
   useEffect(() => {
     setPage(0);
   }, [query, sort, reverse, filter, route]);
@@ -149,6 +163,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
           previous && {
             ...previous,
             where: route,
+            path: destination,
             page: 0,
             items: [],
             total: 0,
@@ -184,6 +199,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
         setListing({
           ...result,
           where: route,
+          path: destination,
           page,
           items: result.items.map(prepare),
         });
@@ -191,6 +207,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
         if (!controller.signal.aborted)
           setListing({
             where: route,
+            path: destination,
             page: 0,
             items: [],
             total: 0,
@@ -221,6 +238,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
     showTransfers,
   ]);
   function go(id: string, push = true) {
+    if (id === home) id = "home";
     if (push && route !== id) history.pushState(null, "", routePath(id));
     selection.clear();
     setRoute(id);
@@ -320,7 +338,10 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
     selection.clear();
     reload();
     if (failures.length)
-      setNotice({ message: failures.length + " failed · " + failures[0] });
+      setNotice({
+        message: failures.length + " failed · " + failures[0],
+        failed: true,
+      });
     else if (action === "trash")
       setNotice({
         message: "Moved " + completed.length + " to trash",
@@ -343,17 +364,19 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   const { begin, dragging } = useItemDrag(writable, batch);
   function uploadTarget(e: DragEvent) {
     if (!e.dataTransfer.types.includes("Files")) return;
-    const folder = (e.target as HTMLElement).closest<HTMLElement>(
-      "[data-folder]",
-    )?.dataset.folder;
+    const target = e.target as HTMLElement;
+    const folder = target.closest<HTMLElement>("[data-folder]")?.dataset.folder;
+    if (!folder && target.closest(".sidebar")) return;
     const dest = folder ?? (readonly ? "" : destination);
-    return writable(dest) ? dest : undefined;
+    return writable(dest) ? { id: dest, direct: !!folder } : undefined;
   }
   function onDragOver(e: DragEvent) {
     e.preventDefault();
     const dest = uploadTarget(e);
     e.dataTransfer.dropEffect = dest ? "copy" : "none";
-    setDropTarget(dest);
+    setDropTarget((prev) =>
+      prev?.id === dest?.id && prev?.direct === dest?.direct ? prev : dest,
+    );
   }
   function onDrop(e: DragEvent) {
     e.preventDefault();
@@ -361,7 +384,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
     const dest = uploadTarget(e);
     if (dest)
       void droppedTree(e.dataTransfer)
-        .then((tree) => transfers.start(tree, dest))
+        .then((tree) => transfers.start(tree, dest.id))
         .catch(error);
   }
   function actions(item: Entry, context = false) {
@@ -506,6 +529,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
     where: searching ? "" : route,
     pins,
     me,
+    dropTarget: dropTarget?.direct ? dropTarget.id : undefined,
     activeTransfers: transfers.active,
     storageSummary: () => {
       setDrawer(false);
@@ -530,7 +554,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
         data-entry={item.id}
         data-selected={selected.includes(item) || undefined}
         data-folder={folder && !item.trash ? item.id : undefined}
-        data-drop={(folder && item.id === dropTarget) || undefined}
+        data-drop={(folder && item.id === dropTarget?.id) || undefined}
         data-dragging={dragging.some((f) => f.id === item.id) || undefined}
       >
         <button
@@ -1107,31 +1131,56 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
           }}
         />
       )}
-      {notice && !active && (
+      {!active && (
         <div
-          className="toast flex items-center gap-3"
-          data-lifted={selected.length > 0 || !!dropTarget || undefined}
-          role="status"
+          className="notices"
+          data-lifted={selected.length > 0 || undefined}
+          hidden={!!dropTarget}
         >
-          <Check width={18} height={18} />
-          {notice.message}
-          {notice.undo && (
-            <button
-              className="font-semibold underline"
-              onClick={() => {
-                notice.undo?.();
-                setNotice(undefined);
-              }}
+          {notice && (
+            <div
+              className="toast flex items-center gap-3"
+              role={notice.failed ? "alert" : "status"}
             >
-              Undo
-            </button>
+              {notice.failed ? (
+                <WarningDiamond width={18} height={18} />
+              ) : (
+                <Check width={18} height={18} />
+              )}
+              <span
+                className={notice.failed ? "wrap-anywhere" : "truncate"}
+                title={notice.message}
+              >
+                {notice.message}
+              </span>
+              {notice.undo && (
+                <button
+                  className="font-semibold underline"
+                  onClick={() => {
+                    notice.undo?.();
+                    setNotice(undefined);
+                  }}
+                >
+                  Undo
+                </button>
+              )}
+            </div>
           )}
+          {transfers.toast}
         </div>
       )}
       {dropTarget && (
-        <div className="drop-tip">
-          <FolderPlus width={18} height={18} />
-          {label(dropTarget)}
+        <div className="drop-tip" role="status">
+          <div className="drop-prompt">
+            <Upload width={32} height={32} />
+            <div className="min-w-0">
+              <strong>Drop here to upload</strong>
+              <div className="flex items-center gap-1.5 muted">
+                <Folder width={15} height={15} />
+                <span className="truncate">{label(dropTarget.id)}</span>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -11,7 +11,8 @@ import assert from "node:assert/strict";
 
 const pantry = process.env.PANTRY_TEST_BIN || "target/debug/pantry";
 export const dir = mkdtempSync(tmpdir() + "/pantry-check-");
-for (const name of ["media", "backups", "data"]) mkdirSync(dir + "/" + name);
+for (const name of ["media", "files", "backups", "data"])
+  mkdirSync(dir + "/" + name);
 const port = process.env.TEST_PORT || "43172";
 export const url = "http://localhost:" + port;
 const config = dir + "/test.toml";

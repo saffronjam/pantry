@@ -3,6 +3,7 @@ WORKDIR /work/web
 COPY web/package.json web/bun.lock ./
 RUN bun install --ignore-scripts --frozen-lockfile
 COPY web/ ./
+ARG PANTRY_VERSION=local
 RUN bun run build.ts
 
 FROM docker.io/library/rust:1.99.1-trixie AS api

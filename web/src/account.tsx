@@ -1,14 +1,16 @@
-import { Pencil, Trash } from "pixelarticons/react";
+import { Pencil, Trash, ChevronDown, Server, Lock } from "pixelarticons/react";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   api,
   ceremony,
   describe,
   expired,
+  homeLocation,
   type Me,
   type LocationInfo,
 } from "./api";
-import { Modal, ThemeButton } from "./controls";
+import { Choice, Modal, Popup, ThemeButton } from "./controls";
+import { Loading } from "./loading";
 import { NappingCat } from "./art";
 
 export function Gate({
@@ -259,6 +261,7 @@ export function Account({
   refresh: () => void;
 }) {
   const [admin, setAdmin] = useState<AdminData>();
+  const home = homeLocation(me);
   const [team, setTeam] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -302,7 +305,7 @@ export function Account({
             {team ? "My account" : "Manage users"}
           </button>
         )}
-        {busy && <div role="status">Waiting for verification…</div>}
+        {busy && <Loading>Saving changes…</Loading>}
         {error && <p role="alert">{error}</p>}
         {team ? (
           <>
@@ -422,6 +425,44 @@ export function Account({
           </>
         ) : (
           <>
+            {home && me.locations.length > 1 && (
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="shrink-0">My files</h3>
+                <Popup
+                  button={
+                    <button
+                      className="secondary min-w-0"
+                      aria-label={"My files location: " + home.name}
+                    >
+                      <Server width={17} height={17} />
+                      <span className="truncate">{home.name}</span>
+                      <ChevronDown width={16} height={16} />
+                    </button>
+                  }
+                >
+                  {me.locations.map((location) => (
+                    <Choice
+                      key={location.id}
+                      checked={home.id === location.id}
+                      onClick={() => {
+                        if (home.id !== location.id)
+                          void perform(
+                            () =>
+                              api("account", {
+                                action: "home",
+                                id: location.id,
+                              }),
+                            false,
+                          );
+                      }}
+                    >
+                      {location.access === "read" ? <Lock /> : <Server />}
+                      {location.name}
+                    </Choice>
+                  ))}
+                </Popup>
+              </div>
+            )}
             <h3>{me.name} · Passkeys</h3>
             {me.credentials.map((k) => (
               <div className="flex items-center gap-1" key={k.id}>

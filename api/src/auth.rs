@@ -41,6 +41,35 @@ pub fn init(db: &mut Connection, origin: &str) -> anyhow::Result<()> {
     }
     Ok(())
 }
+// An existing sole administrator cannot grant themselves a newly mounted
+// location through the web UI. Keep this operation on the server console.
+pub fn grant_admin_location(
+    db: &mut Connection,
+    origin: &str,
+    user: &str,
+    location: &str,
+    access: &str,
+) -> anyhow::Result<()> {
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let (id, grants): (String, String) = tx.query_row(
+        "SELECT id,grants FROM users WHERE name=?1 AND admin=1 AND disabled=0
+         AND EXISTS(SELECT 1 FROM instance WHERE origin=?2)",
+        params![user, origin],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let mut grants: HashMap<String, String> = serde_json::from_str(&grants)?;
+    anyhow::ensure!(!grants.contains_key(location), "Location already granted");
+    grants.insert(location.into(), access.into());
+    tx.execute(
+        "UPDATE users SET grants=?1,epoch=epoch+1 WHERE id=?2",
+        params![serde_json::to_string(&grants)?, id],
+    )?;
+    tx.execute("DELETE FROM sessions WHERE owner=?1", [&id])?;
+    tx.execute("DELETE FROM pending WHERE owner=?1", [&id])?;
+    tx.commit()?;
+    println!("Granted {access} access to {location} for {user}. Sign in again.");
+    Ok(())
+}
 pub fn command(db: &mut Connection, args: &[String]) -> anyhow::Result<()> {
     match args[0].as_str() {
         "reissue" => println!("Enrollment key (15 minutes): {}", issue(db)?),
@@ -77,7 +106,9 @@ pub fn command(db: &mut Connection, args: &[String]) -> anyhow::Result<()> {
             tx.commit()?;
             println!("Recovery completed. Sign in with the new passkey.")
         }
-        _ => anyhow::bail!("Usage: pantry [reissue | recover USER CODE | backup DESTINATION]"),
+        _ => anyhow::bail!(
+            "Usage: pantry [reissue | recover USER CODE | backup DESTINATION | grant-admin-location USER LOCATION]"
+        ),
     }
     Ok(())
 }
@@ -450,6 +481,14 @@ fn rows(db: &Connection, sql: &str, uid: &str) -> Result<Vec<Value>> {
 }
 async fn me(State(app): State<App>, Extension(u): Extension<User>) -> Api {
     let db = app.db();
+    u.current(&db)?;
+    let home: Option<String> = db
+        .query_row(
+            "SELECT location FROM home_locations WHERE owner=?1",
+            [&u.id],
+            |r| r.get(0),
+        )
+        .optional()?;
     let credentials = rows(
         &db,
         "SELECT json_object('id',id,'label',label,'created',created) FROM keys WHERE owner=?1",
@@ -461,7 +500,7 @@ async fn me(State(app): State<App>, Extension(u): Extension<User>) -> Api {
         &u.id,
     )?;
     Ok(Json(
-        json!({"id":u.id,"name":u.name,"admin":u.admin,"credentials":credentials,"sessions":sessions,"sid":u.sid,"locations":storage::locations(&app,&u)}),
+        json!({"id":u.id,"name":u.name,"admin":u.admin,"credentials":credentials,"sessions":sessions,"sid":u.sid,"locations":storage::locations(&app,&u,home.as_deref())}),
     ))
 }
 async fn logout(State(app): State<App>, Extension(u): Extension<User>) -> Result<Response> {
@@ -488,6 +527,16 @@ async fn change(
 ) -> Api {
     let db = app.db();
     match q.action.as_str() {
+        "home" => {
+            u.current(&db)?;
+            if !u.grants.contains_key(&q.id) || !app.roots.contains_key(&q.id) {
+                return Err(DENIED);
+            }
+            db.execute(
+                "INSERT INTO home_locations VALUES(?1,?2) ON CONFLICT(owner) DO UPDATE SET location=excluded.location",
+                params![u.id, q.id],
+            )?;
+        }
         "revoke" => {
             db.execute(
                 "DELETE FROM sessions WHERE id=?1 AND owner=?2",
@@ -595,6 +644,11 @@ async fn admin(
                     "UPDATE users SET grants=?1 WHERE id=?2",
                     params![serde_json::to_string(&q.grants)?, id],
                 )?;
+                tx.execute(
+                    "DELETE FROM home_locations WHERE owner=?1 AND location NOT IN
+                    (SELECT key FROM json_each((SELECT grants FROM users WHERE id=?1)))",
+                    [&id],
+                )?;
             } else if q.action == "reset" {
                 tx.execute("DELETE FROM keys WHERE owner=?1", [&id])?;
             } else {
@@ -664,6 +718,30 @@ mod tests {
                 assert!(u.fresh(&db).is_err());
             }
         }
+    }
+    #[test]
+    fn new_mount_needs_an_explicit_grant_and_new_sign_in() {
+        let mut db = db();
+        db.execute_batch(
+            "INSERT INTO users(id,name,admin,grants) VALUES('u','alex',1,'{\"media\":\"read\"}'),('r','reader',0,'{}');
+             INSERT INTO sessions VALUES('s','digest','u',1,1,1,'browser');",
+        ).unwrap();
+        let origin = "https://pantry.example";
+        assert!(grant_admin_location(&mut db, origin, "reader", "files", "write").is_err());
+        assert!(grant_admin_location(&mut db, origin, "alex", "media", "write").is_err());
+        grant_admin_location(&mut db, origin, "alex", "files", "write").unwrap();
+        let grants: String = db
+            .query_row("SELECT grants FROM users WHERE id='u'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&grants).unwrap(),
+            json!({"files":"write","media":"read"})
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM sessions", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
     }
     #[test]
     fn backup_does_not_restore_enrollment_or_sessions() {

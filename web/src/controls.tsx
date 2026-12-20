@@ -1,6 +1,6 @@
 import { Loading } from "./loading";
 import * as Context from "@radix-ui/react-context-menu";
-import { api, type Me } from "./api";
+import { api, homeLocation, type Me } from "./api";
 import { MiniFolder, NappingCat } from "./art";
 import { useEffect, useState, type ReactNode } from "react";
 import * as Menu from "@radix-ui/react-dropdown-menu";
@@ -361,6 +361,7 @@ export function Sidebar({
   go,
   pins,
   me,
+  dropTarget,
   activeTransfers,
   storageSummary,
   dark,
@@ -372,6 +373,7 @@ export function Sidebar({
   go: (dest: string) => void;
   pins: Entry[];
   me: Me;
+  dropTarget?: string;
   activeTransfers: number;
   storageSummary: () => void;
   dark: boolean;
@@ -379,29 +381,33 @@ export function Sidebar({
   close?: () => void;
   settings: () => void;
 }) {
+  const home = homeLocation(me);
   const storage =
-    me.locations.find((r) => where.split("/")[0] === r.id) ?? me.locations[0];
-  const nav = (id: string, label: string, icon: ReactNode) => (
-    <button
-      key={id}
-      data-folder={
-        id === "home"
-          ? me.locations[0]?.id
-          : me.locations.some((r) => r.id === id.split("/")[0])
-            ? id
-            : undefined
-      }
-      onClick={() => go(id)}
-      className={"nav-item " + (where === id ? "active" : "")}
-      aria-current={where === id ? "page" : undefined}
-    >
-      {icon}
-      <span className="truncate">{label}</span>
-      {me.locations.some((r) => r.id === id && r.access === "read") && (
-        <Lock className="ml-auto" width={14} height={14} />
-      )}
-    </button>
-  );
+    me.locations.find((r) => where.split("/")[0] === r.id) ?? home;
+  const current = pins.some((pin) => pin.id === where)
+    ? where
+    : where.split("/")[0];
+  const nav = (id: string, label: string, icon: ReactNode) => {
+    const path = id === "home" ? home?.id : id;
+    const root = me.locations.find((r) => r.id === path?.split("/")[0]);
+    const active = current === id || (id === "home" && current === home?.id);
+    return (
+      <button
+        key={id}
+        data-folder={root && path}
+        data-drop={(!!path && path === dropTarget) || undefined}
+        onClick={() => go(id)}
+        className={"nav-item " + (active ? "active" : "")}
+        aria-current={active ? "page" : undefined}
+      >
+        {icon}
+        <span className="truncate">{label}</span>
+        {root?.access === "read" && (
+          <Lock className="ml-auto" width={14} height={14} />
+        )}
+      </button>
+    );
+  };
   return (
     <aside className="sidebar">
       <div className="brand flex items-center">
@@ -436,9 +442,9 @@ export function Sidebar({
         )}
         <div className="nav-section">
           <h2>Locations</h2>
-          {me.locations.map((r) =>
-            nav(r.id, r.name, <Server width={19} height={19} />),
-          )}
+          {me.locations
+            .filter((r) => r.id !== home?.id)
+            .map((r) => nav(r.id, r.name, <Server width={19} height={19} />))}
           <button
             className={"nav-item " + (where === "@transfers" ? "active" : "")}
             aria-current={where === "@transfers" ? "page" : undefined}
@@ -481,28 +487,33 @@ export function Sidebar({
             : "No locations assigned"}
         </div>
       </button>
-      <footer className="account flex items-center gap-3">
-        <span className="avatar">{me.name[0].toUpperCase()}</span>
-        <div className="leading-tight grow">
-          <div className="font-semibold truncate">{me.name}</div>
+      <footer>
+        <div className="account flex items-center">
+          <span className="avatar">{me.name[0].toUpperCase()}</span>
+          <div className="leading-tight grow min-w-0">
+            <div className="font-semibold truncate">{me.name}</div>
+          </div>
+          <ThemeButton dark={dark} toggle={theme} />
+          <Popup
+            button={
+              <button className="tool" aria-label="Settings">
+                <Gear width={19} height={19} />
+              </button>
+            }
+          >
+            <Choice onClick={theme}>
+              {dark ? <Sun /> : <Moon />}
+              {dark ? "Light mode" : "Dark mode"}
+            </Choice>
+            <Choice onClick={settings}>
+              <CircleInfo />
+              Account settings
+            </Choice>
+          </Popup>
         </div>
-        <ThemeButton dark={dark} toggle={theme} />
-        <Popup
-          button={
-            <button className="tool" aria-label="Settings">
-              <Gear width={19} height={19} />
-            </button>
-          }
-        >
-          <Choice onClick={theme}>
-            {dark ? <Sun /> : <Moon />}
-            {dark ? "Light mode" : "Dark mode"}
-          </Choice>
-          <Choice onClick={settings}>
-            <CircleInfo />
-            Account settings
-          </Choice>
-        </Popup>
+        <div className="build-version truncate">
+          {process.env.PANTRY_VERSION}
+        </div>
       </footer>
     </aside>
   );

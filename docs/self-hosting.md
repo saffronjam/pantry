@@ -16,6 +16,7 @@ id = "photos"
 name = "Photos"
 path = "/photos"
 access = "read-write"
+default = true
 
 [[locations]]
 id = "archive"
@@ -25,6 +26,10 @@ access = "read-only"
 ```
 
 Keep location IDs stable. Access grants refer to those IDs. Each directory must exist and have an absolute, canonical path. Keep locations separate from one another and from the database, configuration, logs and backups. Only share content you trust every user with access to that location to read.
+
+Mark at most one location with `default = true` to open it as **My files**. Each account can override this in settings. If neither choice is available, Pantry uses the first location the account can access.
+
+Adding a mount after setup leaves existing permissions unchanged. An administrator can grant it to another account. For an existing administrator without a grant, run `pantry grant-admin-location USER LOCATION` on the server with the same configuration. This gives the named administrator the configured access to that location and signs them out. Existing grants are preserved.
 
 Pantry opens entries relative to the configured directory handles. It rejects symlinks, nested mounts, multiply linked files and special files. It reserves `.pantry` in each writable location for staging and trash. Other services with the same filesystem privileges can still see that directory. Treat them as trusted writers.
 

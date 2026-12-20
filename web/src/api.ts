@@ -1,10 +1,14 @@
 export type LocationInfo = {
   id: string;
   name: string;
+  default: boolean;
   access: "read" | "write";
   capacity: number;
   free: number;
 };
+export function homeLocation(me: Me) {
+  return me.locations.find((r) => r.default) ?? me.locations[0];
+}
 export type Me = {
   id: string;
   name: string;

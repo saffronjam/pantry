@@ -9,6 +9,13 @@ path="ROOT/media"
 access="read-write"
 
 [[locations]]
+id="files"
+name="General"
+path="ROOT/files"
+access="read-write"
+default=true
+
+[[locations]]
 id="backups"
 name="Backups"
 path="ROOT/backups"

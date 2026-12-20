@@ -8,7 +8,12 @@ const build = await Bun.build({
   target: "browser",
   minify: true,
   splitting: true,
-  define: { "process.env.NODE_ENV": JSON.stringify("production") },
+  define: {
+    "process.env.NODE_ENV": JSON.stringify("production"),
+    "process.env.PANTRY_VERSION": JSON.stringify(
+      process.env.PANTRY_VERSION || "local",
+    ),
+  },
 });
 if (!build.success) throw new AggregateError(build.logs);
 await Bun.write("dist/index.html", Bun.file("src/index.html"));

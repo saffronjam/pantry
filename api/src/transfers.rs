@@ -41,6 +41,27 @@ struct Transfer {
     epoch: i64,
     version: String,
 }
+
+fn copy_path(dest: &str, n: usize) -> Result<String> {
+    let (parent, name) = dest.rsplit_once('/').ok_or(BAD)?;
+    let suffix = if n == 1 {
+        " (copy)".into()
+    } else {
+        format!(" (copy {n})")
+    };
+    // Keep dotfiles intact and leave space for the suffix even at the path limits.
+    let limit = 255
+        .min(4096 - parent.len() - 1)
+        .checked_sub(suffix.len())
+        .ok_or(BAD)?;
+    let (stem, ext) = name
+        .rfind('.')
+        .filter(|&i| i > 0 && i < name.len() - 1 && name.len() - i < limit)
+        .map_or((name, ""), |i| name.split_at(i));
+    let stem = &stem[..stem.floor_char_boundary(limit - ext.len())];
+    Ok(format!("{parent}/{stem}{suffix}{ext}"))
+}
+
 fn find(db: &Connection, id: &str) -> Result<Transfer> {
     Ok(db.query_row(
         "SELECT id,owner,source,dest,size,offset,status,epoch,version FROM transfers WHERE id=?1",
@@ -74,14 +95,32 @@ impl Transfer {
         }
         resolve(app, u, &self.dest, true)
     }
+    fn publish(&self, app: &App, u: &User) -> Result<String> {
+        // Pick the final name at publication. Every attempt uses RENAME_NOREPLACE,
+        // including when another writer finished while we were receiving chunks.
+        let (r, mut path) = self.check(app, u)?;
+        let temp = self.temp();
+        let mut dest = self.dest.clone();
+        let mut n = 0;
+        loop {
+            match r.rename(&temp, path) {
+                Ok(()) => return Ok(dest),
+                Err(Error(StatusCode::CONFLICT, _)) if self.source.is_empty() && n < 1000 => {
+                    n += 1;
+                    dest = copy_path(&self.dest, n)?;
+                    (_, path) = resolve(app, u, &dest, true)?;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
     fn complete(&self, app: &App, u: &User) -> Result<()> {
-        let (r, p) = self.check(app, u)?;
-        r.rename(&self.temp(), p)?;
+        let dest = self.publish(app, u)?;
         // Directory copies have no upfront size. Their byte count comes from tick().
         app.db().execute(
-            "UPDATE transfers SET status='done',updated=?1,
+            "UPDATE transfers SET status='done',updated=?1,dest=?3,
                 size=max(size,offset),offset=max(size,offset) WHERE id=?2",
-            params![now(), self.id],
+            params![now(), self.id, dest],
         )?;
         Ok(())
     }
@@ -90,7 +129,7 @@ async fn list(State(app): State<App>, Extension(u): Extension<User>) -> Api {
     let db = app.db();
     u.current(&db)?;
     let mut stmt = db.prepare(
-        "SELECT id FROM transfers WHERE owner=?1 AND epoch=?2 ORDER BY updated DESC LIMIT 200",
+        "SELECT id FROM transfers WHERE owner=?1 AND epoch=?2 ORDER BY updated DESC, rowid DESC LIMIT 200",
     )?;
     let mut out = vec![];
     for id in stmt.query_map(params![u.id, u.epoch], |r| r.get::<_, String>(0))? {
@@ -114,7 +153,7 @@ async fn create(
     if p.is_empty() {
         return Err(DENIED);
     }
-    if r.open(p).is_ok() {
+    if !q.source.is_empty() && r.open(p).is_ok() {
         return Err(CONFLICT);
     }
     let parent = p.rsplit_once('/').map_or("", |x| x.0);
@@ -389,5 +428,28 @@ pub async fn worker(app: App) {
         ) {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::copy_path;
+
+    #[test]
+    fn duplicate_names_preserve_folders_extensions_and_dotfiles() {
+        for (name, expected) in [
+            ("photos/film.jpg", "photos/film (copy).jpg"),
+            ("build.tar.gz", "build.tar (copy).gz"),
+            (".env", ".env (copy)"),
+            ("notes", "notes (copy)"),
+        ] {
+            assert_eq!(
+                copy_path(&format!("media/{name}"), 1).unwrap(),
+                format!("media/{expected}")
+            );
+        }
+        let path = copy_path(&format!("media/{}.txt", "猫".repeat(83)), 2).unwrap();
+        assert!(path.ends_with(" (copy 2).txt"));
+        assert!(path.trim_start_matches("media/").len() <= 255);
     }
 }

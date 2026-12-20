@@ -21,14 +21,21 @@ pub struct Location {
     name: String,
     path: PathBuf,
     access: String,
+    #[serde(default)]
+    default: bool,
 }
 pub struct Root {
     dir: File,
     pub name: String,
     write: bool,
     order: usize,
+    default: bool,
 }
 pub fn roots(c: &Config) -> anyhow::Result<HashMap<String, Root>> {
+    anyhow::ensure!(
+        c.locations.iter().filter(|l| l.default).count() <= 1,
+        "Only one location can be the default"
+    );
     let mut roots = HashMap::new();
     let mut paths = vec![
         c.database
@@ -63,6 +70,7 @@ pub fn roots(c: &Config) -> anyhow::Result<HashMap<String, Root>> {
             write: l.access == "read-write",
             name: l.name.clone(),
             order,
+            default: l.default,
         };
         r.open("")
             .map_err(|_| anyhow::anyhow!("Cannot safely open {}", l.id))?;
@@ -89,20 +97,27 @@ pub fn roots(c: &Config) -> anyhow::Result<HashMap<String, Root>> {
     anyhow::ensure!(!roots.is_empty(), "No locations configured");
     Ok(roots)
 }
-pub fn locations(app: &App, u: &User) -> Vec<Value> {
+pub fn locations(app: &App, u: &User, preference: Option<&str>) -> Vec<Value> {
     let mut roots: Vec<_> = app
         .roots
         .iter()
         .filter(|(id, _)| u.grants.contains_key(*id))
         .collect();
     roots.sort_by_key(|(_, r)| r.order);
+    // Choose only among the user's grants, even after a location is removed.
+    let home = roots
+        .iter()
+        .find(|(id, _)| Some(id.as_str()) == preference)
+        .or_else(|| roots.iter().find(|(_, r)| r.default))
+        .or_else(|| roots.first())
+        .map(|(id, _)| *id);
     roots
         .iter()
         .map(|(id, r)| {
             let stat = fs::fstatvfs(&r.dir).ok();
             let writable = r.write && u.grants[*id] == "write";
             json!({
-                "id": id, "name": r.name,
+                "id": id, "name": r.name, "default": home == Some(*id),
                 "access": if writable { "write" } else { "read" },
                 "capacity": stat.as_ref().map(|s| s.f_blocks * s.f_frsize),
                 "free": stat.map(|s| s.f_bavail * s.f_frsize)
@@ -725,6 +740,7 @@ mod tests {
             name: "Test".into(),
             write: true,
             order: 0,
+            default: false,
         };
         for path in ["../outside", "link/outside", "alias"] {
             assert!(r.open(path).is_err())
@@ -747,6 +763,7 @@ mod tests {
             database: d.path().join("app.db"),
             locations: vec![Location {
                 id: "bad".into(),
+                default: false,
                 name: "Test".into(),
                 path: d.path().into(),
                 access: "read-only".into(),

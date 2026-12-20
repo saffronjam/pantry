@@ -11,7 +11,7 @@ import { copyFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 try {
-  const media = dir + "/media/";
+  const media = dir + "/files/";
   for (const name of ["Documents", "Music", "Photos", "Projects"])
     mkdirSync(media + name);
   const files = [

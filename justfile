@@ -1,17 +1,18 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 export PATH := justfile_directory() + "/.local/bin:" + env("HOME") + "/.cargo/bin:" + env("PATH")
 export PANTRY_CONFIG := justfile_directory() + "/.local/pantry.toml"
+version := `git describe --tags --match 'v[0-9]*' --always 2>/dev/null || echo local`
 
 default:
     @just --list
 
 setup:
-    mkdir -p .local/{media,backups,data,bin}
+    mkdir -p .local/{media,files,backups,data,bin}
     test "$(bun --version)" = 1.5.0 || (echo 'Install Bun 1.5.0 on PATH or in .local/bin' && exit 1)
     cd web && bun install --frozen-lockfile --ignore-scripts
     test -f .local/pantry.toml || sed "s@ROOT@$(pwd)/.local@g" dev.toml > .local/pantry.toml
 
-web: setup
+web $PANTRY_VERSION="local": setup
     cd web && bun run build.ts
 
 dev: web
@@ -20,7 +21,7 @@ dev: web
 mock:
     cd mock && bun install --frozen-lockfile --ignore-scripts && bun run serve.ts
 
-build: web
+build: (web version)
     cargo build --locked --release
 
 fmt:
@@ -47,12 +48,12 @@ readme: web
     bun run docs/images/capture.mjs
 
 image:
-    podman build -t pantry:local .
+    podman build --build-arg PANTRY_VERSION={{quote(version)}} -t pantry:local .
 
 release-notes $tag:
     @bash scripts/release-notes.sh "$tag"
 
 release-check: check
     bash tests/release.sh
-    "${CONTAINER_ENGINE:-podman}" build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -t pantry:release .
-    PANTRY_TEST_BIN=tests/container.sh bun run tests/browser.mjs
+    "${CONTAINER_ENGINE:-podman}" build --build-arg PANTRY_VERSION={{quote(version)}} --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -t pantry:release .
+    PANTRY_VERSION={{quote(version)}} PANTRY_TEST_BIN=tests/container.sh bun run tests/browser.mjs

@@ -1,5 +1,14 @@
-import { Upload, Copy, Pause, Play, Check, Close } from "pixelarticons/react";
-import { Loading } from "./loading";
+import {
+  Upload,
+  Copy,
+  Pause,
+  Play,
+  Check,
+  Close,
+  ChevronUp,
+  ChevronDown,
+} from "pixelarticons/react";
+import { Loading, useDelayed } from "./loading";
 import type { UploadTree } from "./selection";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { api, request, expired, base, describe } from "./api";
@@ -50,13 +59,136 @@ function sendChunk(
 }
 const copying = (j: Job) => j.status === "running" || j.status === "queued";
 
+type UploadItem = {
+  key: string;
+  name: string;
+  size: number;
+  bytes: number;
+  id?: string;
+  done?: boolean;
+};
+
+function Ring({
+  name,
+  percent,
+  large = false,
+}: {
+  name: string;
+  percent: number;
+  large?: boolean;
+}) {
+  return (
+    <span
+      className="upload-ring"
+      role="progressbar"
+      aria-label={name}
+      aria-valuenow={percent}
+      data-done={percent === 100 || undefined}
+    >
+      <svg
+        viewBox="0 0 32 32"
+        width={large ? 32 : 20}
+        height={large ? 32 : 20}
+        fill="none"
+        strokeWidth="3"
+        aria-hidden="true"
+      >
+        <circle cx="16" cy="16" r="14" stroke="var(--stroke)" />
+        <circle
+          cx="16"
+          cy="16"
+          r="14"
+          stroke="currentColor"
+          pathLength="100"
+          strokeDasharray="100"
+          strokeDashoffset={100 - percent}
+          transform="rotate(-90 16 16)"
+        />
+      </svg>
+      {large ? (
+        <Upload width={16} height={16} />
+      ) : (
+        percent === 100 && <Check width={13} height={13} />
+      )}
+    </span>
+  );
+}
+
+// Keep finished files in the total until the queue drains. Only a server
+// acknowledgement can advance a ring to 100%, even after XHR sent every byte.
+function progress(bytes: number, size: number, done = false) {
+  return done ? 100 : size ? Math.min(99, Math.floor((100 * bytes) / size)) : 0;
+}
+
+function UploadToast({ items }: { items: UploadItem[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const visible = useDelayed(true);
+  if (!visible) return null;
+  const multiple = items.length > 1;
+  const total = items.reduce((sum, item) => sum + item.size, 0);
+  const bytes = items.reduce((sum, item) => sum + item.bytes, 0);
+  const percent = progress(bytes, total);
+  const title = multiple
+    ? "Uploading " + items.length + " files"
+    : "Uploading ‘" + items[0].name + "’";
+  return (
+    <section className="upload-toast" aria-label="Upload progress">
+      {multiple && expanded && (
+        <ul aria-label="Files">
+          {items.map((item) => {
+            const value = progress(item.bytes, item.size, item.done);
+            return (
+              <li key={item.key}>
+                <Ring name={item.name} percent={value} />
+                <bdi className="truncate" title={item.name}>
+                  {item.name}
+                </bdi>
+                <small>
+                  {item.done ? "Done" : item.id ? value + "%" : "Queued"}
+                </small>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="upload-total">
+        <Ring name="Total upload" percent={percent} large />
+        {multiple ? (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {title}
+            {expanded ? (
+              <ChevronDown width={18} height={18} />
+            ) : (
+              <ChevronUp width={18} height={18} />
+            )}
+          </button>
+        ) : (
+          <span className="flex min-w-0" title={title} role="status">
+            Uploading ‘<bdi className="truncate">{items[0].name}</bdi>’
+          </span>
+        )}
+        <small>{percent}%</small>
+      </div>
+    </section>
+  );
+}
+
 export function useTransfers(
   show: boolean,
   reload: () => void,
-  notify: (message: string) => void,
+  notify: (message: string, failed?: boolean) => void,
 ) {
   const [jobs, setJobs] = useState<Job[]>();
-  const [sent, setSent] = useState<Record<string, number>>({});
+  const [queue, setQueue] = useState<UploadItem[]>([]);
+  const sent = new Map(
+    queue
+      .filter((item) => item.id && !item.done)
+      .map((item) => [item.id, item.bytes]),
+  );
   const controllers = useRef(new Map<string, AbortController>());
   const originals = useRef(new Map<string, File>());
   const sequence = useRef(0);
@@ -65,7 +197,7 @@ export function useTransfers(
   const fail = (e: unknown) => {
     if (e instanceof DOMException && e.name === "AbortError") return;
     setProblem(describe(e));
-    notify(describe(e));
+    notify(describe(e), true);
   };
   const update = async () => {
     const serial = ++sequence.current;
@@ -108,7 +240,7 @@ export function useTransfers(
       clearTimeout(timer);
     };
   }, [pending]);
-  async function upload(file: File, dest: string, job?: Job) {
+  async function upload(key: string, file: File, dest: string, job?: Job) {
     const version = file.lastModified + "-" + file.size;
     if (
       job &&
@@ -130,12 +262,15 @@ export function useTransfers(
       ).id;
     const path = "transfers/" + id;
     session.signal.throwIfAborted();
-    if (controllers.current.has(id)) return;
+    if (controllers.current.has(id))
+      throw new DOMException("Already uploading", "AbortError");
     const ctl = new AbortController();
     controllers.current.set(id, ctl);
     originals.current.set(id, file);
-    function report(n: number) {
-      setSent((old) => ({ ...old, [id]: n }));
+    function report(bytes: number) {
+      setQueue((prev) =>
+        prev.map((item) => (item.key === key ? { ...item, id, bytes } : item)),
+      );
     }
     report(job?.offset ?? 0);
     if (!job)
@@ -151,6 +286,7 @@ export function useTransfers(
         },
         ...(prev ?? []).filter((j) => j.id !== id),
       ]);
+    let updated: Job[];
     try {
       let offset = job
         ? Number(
@@ -175,13 +311,49 @@ export function useTransfers(
       reload();
     } finally {
       controllers.current.delete(id);
-      setSent((prev) => {
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      await update();
+      updated = await update();
     }
+    return (
+      updated
+        .find((j) => j.id === id)
+        ?.dest.split("/")
+        .at(-1) ?? file.name
+    );
+  }
+  async function send(files: { file: File; dest: string; job?: Job }[]) {
+    const batch = files.map(({ file, job }) => ({
+      key: crypto.randomUUID(),
+      name: file.name,
+      size: file.size,
+      bytes: job?.offset ?? 0,
+    }));
+    setQueue((prev) => [...prev, ...batch]);
+    let complete = 0;
+    let name = "";
+    for (const [i, { file, dest, job }] of files.entries()) {
+      if (session.signal.aborted) return;
+      const { key } = batch[i];
+      let saved: string | undefined;
+      try {
+        saved = await upload(key, file, dest, job);
+        name = saved;
+        complete++;
+      } catch (e) {
+        fail(e);
+      }
+      setQueue((prev) => {
+        const next = saved
+          ? prev.map((item) =>
+              item.key === key
+                ? { ...item, name: saved, bytes: item.size, done: true }
+                : item,
+            )
+          : prev.filter((item) => item.key !== key);
+        return next.some((item) => !item.done) ? next : [];
+      });
+    }
+    if (complete === files.length && complete)
+      notify("Uploaded " + (complete === 1 ? name : complete + " files"));
   }
   async function start(tree: UploadTree, folder: string) {
     const { folders, files } = tree;
@@ -200,25 +372,14 @@ export function useTransfers(
     }
     if (folders.length) reload();
 
-    let complete = 0;
-    for (const { file, parent } of files) {
-      if (session.signal.aborted) return;
-      try {
-        const dest = [folder, parent, file.name].filter(Boolean).join("/");
-        const prev = (await update()).find(
-          (j) => j.dest === dest && j.status === "upload",
-        );
-        await upload(file, dest, prev);
-        complete++;
-      } catch (e) {
-        fail(e);
-      }
-    }
-    if (complete === files.length && complete)
-      notify(
-        "Uploaded " +
-          (complete === 1 ? files[0].file.name : complete + " files"),
-      );
+    // A new drop must never append to a paused upload with the same name.
+    // Only the explicit Resume action supplies an existing job.
+    await send(
+      files.map(({ file, parent }) => ({
+        file,
+        dest: [folder, parent, file.name].filter(Boolean).join("/"),
+      })),
+    );
   }
   async function copy(source: string, dest: string) {
     await api("transfers", { source, dest }, session.signal);
@@ -230,7 +391,7 @@ export function useTransfers(
     await request("transfers/" + j.id, { method: "DELETE" });
     await update();
   }
-  const inFlight = (j: Job) => copying(j) || sent[j.id] !== undefined;
+  const inFlight = (j: Job) => copying(j) || sent.has(j.id);
   const rows = [...(jobs ?? [])].sort(
     (a, b) => Number(inFlight(b)) - Number(inFlight(a)),
   );
@@ -268,14 +429,11 @@ export function useTransfers(
           <tbody>
             {rows.map((j) => {
               const done = j.status === "done",
-                sending = sent[j.id] !== undefined,
+                sending = sent.has(j.id),
                 failed = j.status === "failed";
-              const offset = sent[j.id] ?? j.offset;
-              const percent = done
-                ? 100
-                : j.size
-                  ? Math.min(99, Math.floor((100 * offset) / j.size))
-                  : undefined;
+              const offset = sent.get(j.id) ?? j.offset;
+              const percent =
+                j.size || done ? progress(offset, j.size, done) : undefined;
               const name = j.dest.split("/").at(-1)!;
               const original = originals.current.get(j.id);
               const status = done
@@ -291,7 +449,7 @@ export function useTransfers(
                         : "Paused";
               const Icon = j.source ? Copy : Upload;
               const resume = (file: File) =>
-                void upload(file, j.dest, j).catch(fail);
+                void send([{ file, dest: j.dest, job: j }]);
               return (
                 <tr key={j.id} data-state={status}>
                   <td>
@@ -407,5 +565,6 @@ export function useTransfers(
       )}
     </>
   );
-  return { panel, active, summary, start, copy };
+  const toast = queue.length ? <UploadToast items={queue} /> : null;
+  return { panel, active, summary, start, copy, toast };
 }
