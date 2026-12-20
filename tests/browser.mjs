@@ -301,6 +301,38 @@ try {
   await p.setViewportSize({ width: 2200, height: 940 });
   const wide = await btn("Open alpine.jpg").boundingBox();
   await shot("wide-grid");
+  // Wide screens leave empty space on both sides of the centered listing.
+  const sidebar = await p.locator(".sidebar").boundingBox();
+  const edge = sidebar.x + sidebar.width;
+  const dragAcross = async (x, y, endX, endY) => {
+    await p.mouse.move(x, y);
+    await p.mouse.down();
+    await p.mouse.move(endX, endY, { steps: 6 });
+    const box = await p.locator(".marquee").boundingBox({ timeout: 1500 });
+    await p.mouse.up();
+    assert(Math.abs(box.x - Math.min(x, endX)) < 1);
+    await p.getByText("1 selected", { exact: true }).waitFor();
+    await click("Clear selection");
+  };
+  const card = await p.locator(".file-card").first().boundingBox();
+  await dragAcross(edge + 2, card.y + 10, card.x + 20, card.y + 30);
+  await click("List view");
+  const rows = p.locator(".list article");
+  const row = await rows.first().boundingBox();
+  await dragAcross(
+    p.viewportSize().width - 2,
+    row.y + 5,
+    row.x + row.width - 20,
+    row.y + 20,
+  );
+  // Starting above a scrolled list must skip rows hidden behind the header.
+  const pane = p.locator("main.browse");
+  const top = (await pane.boundingBox()).y;
+  const secondRow = await rows.nth(1).boundingBox();
+  await pane.evaluate((el, y) => (el.scrollTop = y), secondRow.y - top + 5);
+  await dragAcross(row.x + 180, 10, row.x + 200, top + 12);
+  await pane.evaluate((el) => (el.scrollTop = 0));
+  await click("Grid view");
   await click("Switch to dark mode");
   await p.mouse.move(wide.x + 50, wide.y + 45);
   await p.mouse.down();

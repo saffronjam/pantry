@@ -1,4 +1,10 @@
-import { useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import {
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+  type RefObject,
+} from "react";
 import type { Entry } from "./files";
 
 export type UploadTree = {
@@ -53,7 +59,10 @@ type Point = { x: number; y: number };
 type Rectangle = { left: number; top: number; width: number; height: number };
 type Origin = Point & { base: string[]; pointer: number };
 
-export function useSelection(items: Entry[]) {
+export function useSelection(
+  items: Entry[],
+  listing: RefObject<HTMLElement | null>,
+) {
   const [ids, setIds] = useState<string[]>([]);
   const [box, setBox] = useState<Rectangle>();
   const [context, setContext] = useState<string>();
@@ -94,17 +103,20 @@ export function useSelection(items: Entry[]) {
     else if (!ids.includes(id)) setIds([id]);
   }
   function pointerDown(e: PointerEvent<HTMLElement>) {
+    const target = e.target as HTMLElement;
     if (
       e.button !== 0 ||
       e.pointerType === "touch" ||
-      (e.target as HTMLElement).closest(
-        "button,article,input,select,a,[role=menuitem]",
+      !e.currentTarget.contains(target) ||
+      target.closest(
+        "button,article,input,label,select,a,[role=menuitem],.selection-bar",
       )
     )
       return;
+    // The workspace includes the margins, but the scrollbar belongs to the listing.
     if (
-      e.clientX >=
-      e.currentTarget.getBoundingClientRect().left + e.currentTarget.clientWidth
+      target === listing.current &&
+      e.clientX >= target.getBoundingClientRect().left + target.clientWidth
     )
       return;
     const base = e.ctrlKey || e.metaKey || e.shiftKey ? ids : [];
@@ -114,19 +126,30 @@ export function useSelection(items: Entry[]) {
   }
   function pointerMove(e: PointerEvent<HTMLElement>) {
     const origin = start.current;
-    if (!origin || e.pointerId !== origin.pointer) return;
+    const pane = listing.current;
+    if (!origin || !pane || e.pointerId !== origin.pointer) return;
     const left = Math.min(origin.x, e.clientX),
       top = Math.min(origin.y, e.clientY);
     const right = Math.max(origin.x, e.clientX),
       bottom = Math.max(origin.y, e.clientY);
     if (!box && right - left + bottom - top < 5) return;
     setBox({ left, top, width: right - left, height: bottom - top });
+    // Scrolled rows behind the header are outside the visible selection.
+    const paneTop = pane.getBoundingClientRect().top;
+    if (bottom <= paneTop) {
+      setIds(origin.base);
+      return;
+    }
     const hit = new Set(origin.base);
-    for (const node of e.currentTarget.querySelectorAll<HTMLElement>(
-      "[data-entry]",
-    )) {
+    const visibleTop = Math.max(top, paneTop);
+    for (const node of pane.querySelectorAll<HTMLElement>("[data-entry]")) {
       const r = node.getBoundingClientRect();
-      if (r.left < right && r.right > left && r.top < bottom && r.bottom > top)
+      if (
+        r.left < right &&
+        r.right > left &&
+        r.top < bottom &&
+        r.bottom > visibleTop
+      )
         hit.add(node.dataset.entry!);
     }
     setIds([...hit]);
@@ -141,10 +164,10 @@ export function useSelection(items: Entry[]) {
     onPointerUp: finish,
     onPointerCancel: finish,
     onLostPointerCapture: finish,
-    onContextMenu: contextMenu,
   };
   return {
     area,
+    contextMenu,
     select,
     box,
     selected,

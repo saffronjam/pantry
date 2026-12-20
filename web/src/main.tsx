@@ -146,7 +146,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   const filtered = items;
   const folders = items.filter((f) => f.kind === "folder");
   const files = items.filter((f) => f.kind !== "folder");
-  const selection = useSelection([...folders, ...files]);
+  const selection = useSelection([...folders, ...files], main);
   const { selected } = selection;
   const canEdit = selected.every((f) => writable(f.parent));
   const index = files.findIndex((f) => f.id === preview);
@@ -748,8 +748,11 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
           </Dialog.Portal>
         </Dialog.Root>
       )}
-      <div className="workspace min-w-0 flex flex-col grow">
-        <header className="top flex items-center">
+      <div
+        className="workspace min-w-0 flex flex-col grow"
+        {...(!showTransfers ? selection.area : {})}
+      >
+        <header className="top flex items-center select-none">
           <button
             className="tool nav-toggle"
             onClick={() => setDrawer(true)}
@@ -852,7 +855,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
             <main
               className="browse grow overflow-y-auto"
               ref={main}
-              {...(!showTransfers ? selection.area : {})}
+              onContextMenu={showTransfers ? undefined : selection.contextMenu}
             >
               {showTransfers ? (
                 transfers.panel
