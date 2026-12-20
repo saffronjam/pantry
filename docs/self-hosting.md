@@ -29,7 +29,7 @@ Keep location IDs stable. Access grants refer to those IDs. Each directory must 
 
 Mark at most one location with `default = true` to open it as **My files**. Each account can override this in settings. If neither choice is available, Pantry uses the first location the account can access.
 
-Adding a mount after setup leaves existing permissions unchanged. An administrator can grant it to another account. For an existing administrator without a grant, run `pantry grant-admin-location USER LOCATION` on the server with the same configuration. This gives the named administrator the configured access to that location and signs them out. Existing grants are preserved.
+Adding a mount after setup leaves existing permissions unchanged. For an existing administrator without a grant, run `pantry grant-admin-location USER LOCATION` on the server with the same configuration. This gives the named administrator the configured access to that location and signs them out. Existing grants are preserved.
 
 Pantry opens entries relative to the configured directory handles. It rejects symlinks, nested mounts, multiply linked files and special files. It reserves `.pantry` in each writable location for staging and trash. Other services with the same filesystem privileges can still see that directory. Treat them as trusted writers.
 
@@ -63,12 +63,17 @@ Pantry evicts the oldest entries when thumbnail data exceeds 128 MiB. An hourly 
 
 ## Recovery
 
-Prefer a second registered passkey. An administrator can reset another account's passkeys and approve a new registration after verifying the person.
+Keep a second passkey on a separate device. If the sole active administrator loses all passkeys, use a trusted interactive console on the server.
 
-If the sole active administrator loses every passkey, open **Set up an invited account → Last administrator recovery** on the replacement device. Register a passkey for that username. With trusted server console access, run `pantry recover USER CODE` against the same database using the code displayed on that device within five minutes. This replaces the account's keys and revokes its sessions. Sign in with the new passkey.
+1. Run `pantry recover USER` with the running instance’s configuration. In Kubernetes, use `kubectl -n pantry exec -it deployment/pantry -c pantry -- pantry recover USER`.
+2. Open the printed link on your own device. Check the site and account name, then create the replacement passkey.
+3. Copy the response **from that device** and paste it into the same command within five minutes. Only submit a response you created yourself. Press **Ctrl+C** to cancel.
+4. Sign in with the replacement passkey. Pantry preserves the account and its grants, replaces its old keys and ends its sessions.
+
+The command holds the registration challenge in memory. The browser reads the public options from the link fragment and sends no recovery request to the API. Closing the command leaves the account unchanged. Setup stays closed.
 
 ## Backups
 
-Run `pantry backup DESTINATION` with the running instance's configuration and a new destination outside all served locations. The SQLite backup omits sessions, pending registrations and usable setup keys. Pantry verifies the database before returning success.
+Run `pantry backup DESTINATION` with the running instance's configuration and a new destination outside all served locations. The SQLite backup omits sessions and usable setup keys. Pantry verifies the database before returning success.
 
 Protect the snapshots like the live database. Keep an independent copy off the server and back up shared files separately. To restore, stop Pantry, preserve the existing database and its WAL and SHM files together, and place the snapshot at the configured path with the correct ownership and no stale sidecars. Keep the same origin and location IDs. Start Pantry and sign in again.

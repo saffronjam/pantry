@@ -6,18 +6,18 @@ Run `just dev` for a local instance or follow [Self-hosting](self-hosting.md) fo
 
 1. Open the setup address printed by Pantry on its first start.
 2. Enter the enrollment key, choose a username and give your passkey a name such as “Laptop”.
-3. Complete the passkey prompt on your device, then sign in with your username and passkey.
+3. Complete the passkey prompt, then choose **Sign in with passkey**. Your device offers the accounts it recognizes for Pantry.
 4. Open **Settings → Account settings** and add a second passkey on a different device for recovery.
 
 The key expires after 15 minutes. A restart does not print another one. Before the first account exists, run `pantry reissue` against the same configuration to replace it. For local development, use `PANTRY_CONFIG=.local/pantry.toml target/debug/pantry reissue`. Once the first passkey is registered, setup closes.
 
-## Share a location
+## Sign in
 
-1. In **Account settings → Manage users**, create the account. Assign read or write access to each location the person needs. New accounts start without access.
-2. Have them open **Set up an invited account** on their device, enter the username and create a passkey.
-3. Refresh requests and compare the ten digits with the person directly. Approve only the matching request within five minutes. They can now sign in.
+Choose **Sign in with passkey**. If your device cannot find an older key, choose **Use a username with an older key** after the prompt closes. Enter the username and verify the passkey. You can then add a discoverable passkey in **Account settings**.
 
-Changing access signs that user out. Sessions expire after 24 hours of inactivity or seven days in total. Manage individual sessions and passkeys in **Account settings**.
+Pantry supports existing accounts and their location permissions. Only initial setup can create an account. The invitation and user management interfaces have been removed. Upgrading discards pending enrollment and recovery requests.
+
+Sessions expire after 24 hours of inactivity or seven days in total. Manage individual sessions and passkeys in **Account settings**.
 
 ## Browse and transfer files
 
@@ -36,6 +36,6 @@ Folder URLs work with bookmarks, reload and browser history. Use **Ctrl K** to s
 
 Click the sleeping cat or the storage meter to see used and free space for each location. Locations on the same filesystem can share these figures. Expand a location to see its three largest top-level files or folders by allocated space. Pantry checks metadata for up to 25,000 entries or three seconds and labels partial results.
 
-**Trash** keeps items in the original location until you restore or permanently delete them. They still use space. Restore keeps the original path and refuses to replace an existing file. Permanent deletion requires passkey verification.
+Review the list and confirm **Move to trash** once for the whole selection. **Trash** keeps items in the original location until you restore or permanently delete them. They still use space. Restore keeps the original path and refuses to replace an existing file. Permanent deletion requires passkey verification.
 
 Use the browser's install or add-to-home-screen action to open Pantry as an app. Its service worker caches the interface only. Sign-in, file listings and previews require a connection to your server.

@@ -4,7 +4,7 @@ import { useSelection, droppedTree, fileTree } from "./selection";
 import type { DragEvent } from "react";
 import { currentRoute, routePath } from "./routes";
 import { useDelayed } from "./loading";
-import { Gate, Account } from "./account";
+import { Gate, Account, ConsoleRegistration } from "./account";
 import { api, ceremony, describe, homeLocation, type Me } from "./api";
 import { useTransfers } from "./transfers";
 import { ChooseDestination, type Destination } from "./destination";
@@ -241,6 +241,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
     if (id === home) id = "home";
     if (push && route !== id) history.pushState(null, "", routePath(id));
     selection.clear();
+    setPrompt(undefined);
     setRoute(id);
     setPreview("");
     setFilter("all");
@@ -259,7 +260,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
     else showPreview(item.id);
   }
   async function mutate(action: string, path: string, dest = "") {
-    if (action === "delete") await ceremony("verify", me.name);
+    if (action === "delete") await ceremony("verify");
     const result = await api<{ id: string }>("files", { action, path, dest });
     reload();
     return result;
@@ -281,16 +282,6 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
       error(e);
     }
   }
-  function remove(item: Entry) {
-    void mutate("trash", item.id)
-      .then((result) =>
-        setNotice({
-          message: "Moved to trash",
-          undo: () => void mutate("restore", result.id).catch(error),
-        }),
-      )
-      .catch(error);
-  }
   function accept(name: string) {
     if (!prompt) return;
     const { mode, item } = prompt;
@@ -299,6 +290,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
       void mutate("mkdir", destination + "/" + name).catch(error);
     if (mode === "rename" && item)
       void mutate("move", item.id, item.parent + "/" + name).catch(error);
+    if (mode === "trash") void batch(prompt.items, "trash");
     if (mode === "delete" && item) void mutate("delete", item.id).catch(error);
   }
   function addFiles(files: FileList | null) {
@@ -344,7 +336,10 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
       });
     else if (action === "trash")
       setNotice({
-        message: "Moved " + completed.length + " to trash",
+        message:
+          completed.length === 1
+            ? "Moved to trash"
+            : "Moved " + completed.length + " to trash",
         undo: () =>
           void batch(
             completed.map((id, i) => ({ ...top[i], id })),
@@ -401,7 +396,6 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
         open={() => open(item)}
         patch={(change) => patch(item.id, change)}
         prompt={setPrompt}
-        remove={remove}
         readOnly={!writable(item.parent)}
         transfer={choose}
         batch={
@@ -435,7 +429,9 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
                   <Choice
                     context={context}
                     danger
-                    onClick={() => void batch(selected, "trash")}
+                    onClick={() =>
+                      setPrompt({ mode: "trash", items: selected })
+                    }
                   >
                     <Trash />
                     Move to trash
@@ -502,7 +498,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
           canEdit &&
           where !== "trash"
         )
-          void batch(selected, "trash");
+          setPrompt({ mode: "trash", items: selected });
       }
       if (e.key === "Escape") {
         selection.clear();
@@ -881,12 +877,6 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
                     </div>
                   ) : (
                     <div inert={switching} aria-busy={!!pending}>
-                      {where === "trash" && !searching && (
-                        <p className="trash-note">
-                          Items stay here until you restore them or permanently
-                          delete them. No automatic expiry.
-                        </p>
-                      )}
                       {(list || !filtered.length) && (
                         <div className="collection-label">
                           <span className="muted">
@@ -1055,10 +1045,9 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
                       : "Move selection to trash"
                   }
                   onClick={() =>
-                    void batch(
-                      selected,
-                      where === "trash" ? "restore" : "trash",
-                    )
+                    where === "trash"
+                      ? void batch(selected, "restore")
+                      : setPrompt({ mode: "trash", items: selected })
                   }
                 >
                   {where === "trash" ? <Undo /> : <Trash />}
@@ -1187,7 +1176,11 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   );
 }
 createRoot(document.getElementById("root")!).render(
-  <Gate>
-    {(me, refresh) => <App key={me.sid} me={me} refresh={refresh} />}
-  </Gate>,
+  location.pathname === "/setup" && location.hash.startsWith("#passkey=") ? (
+    <ConsoleRegistration />
+  ) : (
+    <Gate>
+      {(me, refresh) => <App key={me.sid} me={me} refresh={refresh} />}
+    </Gate>
+  ),
 );

@@ -42,10 +42,10 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
         with:
           just-version: 1.59.0
-      - name: Install the test video encoder
+      - name: Install browser test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
+          sudo apt-get install -y --no-install-recommends ffmpeg openssl openssh-client
       - name: Check the code and run Chrome against the release image
         env:
           CONTAINER_ENGINE: docker

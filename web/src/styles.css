@@ -1050,7 +1050,7 @@ h1 {
   font-weight: 550;
   margin-bottom: 8px;
 }
-.preview header {
+.preview > header {
   border-bottom: 1px solid var(--edge);
 }
 .preview footer {
@@ -1073,13 +1073,13 @@ h1 {
   box-shadow: 0 24px 100px #0005;
   border: 1px solid var(--stroke);
 }
-.preview header {
+.preview > header {
   height: 65px;
   flex-shrink: 0;
   padding: 0 20px;
   background: var(--sidebar);
 }
-.preview header h2 {
+.preview > header h2 {
   font-size: 15px;
 }
 .preview .tool {
@@ -1429,12 +1429,12 @@ h1 {
     border: none;
     border-radius: 0;
   }
-  .preview header {
+  .preview > header {
     padding: 0 10px;
     gap: 8px;
     height: 58px;
   }
-  .preview header h2 {
+  .preview > header h2 {
     font-size: 14px;
   }
   .preview footer {
@@ -1548,7 +1548,7 @@ h1 {
   .collection-label:has(.filter) {
     flex-wrap: wrap;
   }
-  .preview header .tool {
+  .preview > header .tool {
     width: 27px;
   }
 }
@@ -1623,8 +1623,8 @@ h1 {
   font-size: 13px;
 }
 .login-card input,
-.account-panel input:not([type="checkbox"]),
-.account-panel select {
+.account-panel input,
+.login-card textarea {
   display: block;
   width: 100%;
   margin-top: 5px;
@@ -1687,18 +1687,12 @@ h1 {
   padding-top: 10px;
   gap: 7px;
 }
-.grant,
 .pager,
 .pdf-pages > div {
   display: flex;
   align-items: center;
   gap: 14px;
   justify-content: space-between;
-}
-.account-panel .grant select {
-  width: auto;
-  margin: 0;
-  font-size: 13px;
 }
 .pager,
 .pdf-pages > div {
@@ -1749,10 +1743,23 @@ h1 {
   border-radius: 8px;
   pointer-events: none;
 }
-.trash-note {
+.trash-selection {
+  max-height: min(36dvh, 280px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.trash-selection li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+}
+.trash-selection li + li {
+  border-top: 1px solid var(--edge);
+}
+.trash-selection svg {
   color: var(--secondary);
-  margin: 0 0 16px;
-  font-size: 13px;
 }
 .transfers {
   table-layout: fixed;

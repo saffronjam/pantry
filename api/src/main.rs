@@ -1,4 +1,5 @@
 mod auth;
+mod certificates;
 mod storage;
 mod thumbnails;
 mod transfers;
@@ -138,10 +139,13 @@ const ASSETS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../web/dist");
 async fn assets(req: Request) -> Response {
     let path = req.uri().path().trim_start_matches('/');
     let name = match path {
-        "" | "setup" | "enroll" | "recent" | "starred" | "trash" | "transfers" => "index.html",
+        "" | "setup" | "recent" | "starred" | "trash" | "transfers" => "index.html",
         p if p.starts_with("browse/") => "index.html",
         v => v,
     };
+    if path.starts_with("api/") {
+        return MISSING.into_response();
+    }
     if req.method() != "GET" && req.method() != "HEAD" {
         return BAD.into_response();
     }
@@ -239,6 +243,11 @@ async fn main() -> anyhow::Result<()> {
     db.busy_timeout(std::time::Duration::from_secs(5))?;
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
 
+    if let [command, user] = &args[..]
+        && command == "recover"
+    {
+        return auth::recover(&mut db, &web, &config.origin, user);
+    }
     if let [command, user, location] = &args[..]
         && command == "grant-admin-location"
     {

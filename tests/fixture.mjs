@@ -29,6 +29,34 @@ export function cli(...args) {
   return Bun.spawnSync([pantry, ...args], { env });
 }
 
+export async function recovery(user) {
+  const cmd = Bun.spawn([pantry, "recover", user], {
+    env,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const reader = cmd.stdout.getReader();
+  let output = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) throw new Error("Console closed before providing a link.");
+    output += new TextDecoder().decode(value);
+    const link = output
+      .split("\n")
+      .find((line) => line.startsWith(url + "/setup#passkey="));
+    if (link && output.includes(link + "\n"))
+      return {
+        link,
+        async finish(answer) {
+          cmd.stdin.write(answer + "\n");
+          await cmd.stdin.end();
+          return cmd.exited;
+        },
+      };
+  }
+}
+
 export async function start(fresh) {
   server = Bun.spawn([pantry], {
     env,

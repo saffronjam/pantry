@@ -12,6 +12,14 @@ The first JSON read is at most 256 KiB. Each page shows up to 100 children. Use 
 
 CSV, TSV and JSON Lines open as tables. The first delimited record provides the headers. Sorting and filtering apply to the current page. Use **Raw** for records too large to fit in a window.
 
+## Certificates and keys
+
+Open a PEM or DER certificate to inspect its subject, issuer, dates, alternative names and SHA-256 fingerprint. A chain shows one section per certificate. An **Expired** badge appears only after the end date. Pantry does not validate trust or revocation.
+
+Pantry also reads signing requests, public keys, PKCS #8 metadata and OpenSSH public fingerprints. The server limits inspection to 256 KiB and 16 entries. Unsupported and encrypted material stays hidden. Pantry never asks for a decryption password.
+
+Switch between **Details** and **PEM** or **Hex** for certificates. For protected files, choose **Reveal** to read the original contents in pages. Return to **Details**, switch files or hide the tab to conceal them again. The screen guard recognizes common key filenames and content markers. It cannot recognize every secret. Anyone with read access can still download the file.
+
 ## Other files
 
 - **Source and logs** — Syntax highlighting works on small pages of text. Logs open at the tail.

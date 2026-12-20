@@ -1,3 +1,5 @@
+import { IdentityPreview } from "./inspect/identity";
+import { protectedFile, sensitiveText } from "./inspect/sensitive";
 import { Player, RecordArt } from "./player";
 import { Loading } from "./loading";
 import { Starred } from "./art";
@@ -17,6 +19,8 @@ import {
   Music,
   Star,
   Video,
+  Lock,
+  Shield,
   ZoomIn,
   ZoomOut,
 } from "pixelarticons/react";
@@ -42,9 +46,19 @@ export function FileIcon({ kind, size = 18 }: { kind: Kind; size?: number }) {
 function largeDocument(item: Entry) {
   return item.size > 8 * 1024 * 1024 && item.kind === "image";
 }
+function ProtectedThumbnail({ name }: { name: string }) {
+  const certificate = /\.(crt|cer|csr|cert)$/i.test(name);
+  const Icon = certificate ? Shield : Lock;
+  return (
+    <div className="file-thumb">
+      <Icon width={34} height={34} />
+      <span>{certificate ? ext(name).toUpperCase() : "Protected"}</span>
+    </div>
+  );
+}
 function SourceCard({ item }: { item: Entry }) {
   const ref = useRef<HTMLPreElement>(null);
-  const [snippet, setSnippet] = useState("");
+  const [snippet, setSnippet] = useState<string | null>("");
   useEffect(() => {
     const controller = new AbortController();
     const watcher = new IntersectionObserver((entries) => {
@@ -59,8 +73,11 @@ function SourceCard({ item }: { item: Entry }) {
           if (
             res.status === 206 &&
             Number(res.headers.get("content-length")) <= 440
-          )
-            setSnippet(await res.text());
+          ) {
+            const text = await res.text();
+            if (!controller.signal.aborted)
+              setSnippet(sensitiveText(text) ? null : text);
+          }
         })
         .catch(() => {});
     });
@@ -70,6 +87,7 @@ function SourceCard({ item }: { item: Entry }) {
       controller.abort();
     };
   }, [item.src]);
+  if (snippet === null) return <ProtectedThumbnail name={item.name} />;
   return (
     <pre ref={ref} className="syntax mini">
       <code>{snippet}</code>
@@ -80,11 +98,13 @@ export function Thumbnail({ item }: { item: Entry }) {
   const [failed, setFailed] = useState(false);
   return (
     <div className={"thumb " + item.kind}>
-      {!item.trash &&
-      item.size > 0 &&
-      item.size <= 256 * 1024 &&
-      (item.kind === "code" || item.kind === "text") ? (
-        <SourceCard item={item} />
+      {protectedFile(item) ? (
+        <ProtectedThumbnail name={item.name} />
+      ) : !item.trash &&
+        item.size > 0 &&
+        item.size <= 256 * 1024 &&
+        (item.kind === "code" || item.kind === "text") ? (
+        <SourceCard key={item.src} item={item} />
       ) : !item.trash &&
         !failed &&
         (item.kind === "video" ||
@@ -114,8 +134,18 @@ function Content({ item }: { item: Entry }) {
   const [zoom, setZoom] = useState(false);
   const [error, setError] = useState(false);
   const [allowLarge, setAllowLarge] = useState(false);
+  const [protectedPreview, setProtectedPreview] = useState(false);
+  if (protectedPreview || protectedFile(item))
+    return <IdentityPreview item={item} />;
   const inspector = inspectorFor(item);
-  if (inspector) return <InspectorPanel item={item} inspector={inspector} />;
+  if (inspector)
+    return (
+      <InspectorPanel
+        item={item}
+        inspector={inspector}
+        onProtected={() => setProtectedPreview(true)}
+      />
+    );
   if (largeDocument(item) && !allowLarge)
     return (
       <Overview
@@ -271,7 +301,7 @@ export function Preview({
             {quick ? (
               <Overview item={item} inspect={inspect} />
             ) : (
-              <Content key={item.id} item={item} />
+              <Content key={item.src} item={item} />
             )}
           </main>
           <footer className="flex justify-center gap-4 items-center text-sm">

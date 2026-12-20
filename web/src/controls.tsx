@@ -2,10 +2,17 @@ import { Loading } from "./loading";
 import * as Context from "@radix-ui/react-context-menu";
 import { api, homeLocation, type Me } from "./api";
 import { MiniFolder, NappingCat } from "./art";
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
+  ArrowDown,
   Bookmark,
   Check,
   CircleInfo,
@@ -14,6 +21,7 @@ import {
   Close,
   Download,
   Eye,
+  File,
   Folder,
   Copy,
   FolderPlus,
@@ -80,10 +88,9 @@ export function Choice({
   );
 }
 export const Divider = Menu.Separator;
-export type PromptState = {
-  mode: "new" | "rename" | "info" | "delete";
-  item?: Entry;
-};
+export type PromptState =
+  | { mode: "new" | "rename" | "info" | "delete"; item?: Entry }
+  | { mode: "trash"; items: Entry[]; item?: never };
 function detailsLabel(item?: Entry) {
   return item?.kind === "folder" ? "Folder details" : "File details";
 }
@@ -96,7 +103,6 @@ export function FileActions({
   open,
   prompt,
   patch,
-  remove,
 }: {
   context?: boolean;
   batch?: ReactNode;
@@ -106,10 +112,9 @@ export function FileActions({
   open: () => void;
   prompt: (state: PromptState) => void;
   patch: (v: Partial<Entry>) => void;
-  remove: (v: Entry) => void;
 }) {
   const folder = entry.kind === "folder";
-  const modal = (mode: PromptState["mode"]) => () =>
+  const modal = (mode: "rename" | "info" | "delete") => () =>
     prompt({ mode, item: entry });
   const actions = batch ?? (
     <>
@@ -177,7 +182,11 @@ export function FileActions({
           <Choice
             context={context}
             danger
-            onClick={entry.trash ? modal("delete") : () => remove(entry)}
+            onClick={
+              entry.trash
+                ? modal("delete")
+                : () => prompt({ mode: "trash", items: [entry] })
+            }
           >
             <Trash />
             {entry.trash ? "Delete permanently" : "Move to trash"}
@@ -229,11 +238,13 @@ export function Modal({
           className="modal"
           aria-describedby={undefined}
           onOpenAutoFocus={(event) => {
-            const field = (event.target as HTMLElement).querySelector("input");
+            const field = (
+              event.target as HTMLElement
+            ).querySelector<HTMLElement>("input, [data-initial-focus]");
             if (field) {
               event.preventDefault();
               field.focus();
-              field.select();
+              if (field instanceof HTMLInputElement) field.select();
             }
           }}
         >
@@ -253,6 +264,71 @@ export function Modal({
     </Dialog.Root>
   );
 }
+function TrashSelection({ items }: { items: Entry[] }) {
+  const multipleParents = items.some(
+    (entry) => entry.parent !== items[0].parent,
+  );
+  const list = useRef<HTMLUListElement>(null);
+  // Null means everything fits. Keep the hint's space at zero to avoid moving the buttons.
+  const [remaining, setRemaining] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = list.current!;
+    const rows = Array.from(el.children);
+    const measure = () => {
+      if (el.scrollHeight <= el.clientHeight) {
+        setRemaining(null);
+        return;
+      }
+      // Names can wrap. Count rows extending below the viewport, allowing for rounding.
+      const bottom = el.getBoundingClientRect().bottom + 1;
+      const next = rows.findIndex(
+        (row) => row.getBoundingClientRect().bottom > bottom,
+      );
+      setRemaining(next < 0 ? 0 : rows.length - next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    for (const row of rows) observer.observe(row);
+    el.addEventListener("scroll", measure);
+    return () => {
+      el.removeEventListener("scroll", measure);
+      observer.disconnect();
+    };
+  }, [items]);
+
+  return (
+    <>
+      <ul ref={list} className="trash-selection">
+        {items.map((entry) => {
+          const Icon = entry.kind === "folder" ? Folder : File;
+          return (
+            <li key={entry.id}>
+              <Icon width={18} height={18} />
+              <div className="min-w-0">
+                <bdi>{entry.name}</bdi>
+                {multipleParents && (
+                  <div className="muted text-xs">{entry.parent}</div>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {remaining !== null && (
+        <div className="muted text-xs flex items-center justify-center gap-1 h-6 pt-2 tabular-nums">
+          {remaining > 0 && (
+            <>
+              <ArrowDown width={14} height={14} aria-hidden="true" />
+              {remaining} more
+            </>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function EntryPrompt({
   state,
   close,
@@ -269,6 +345,7 @@ export function EntryPrompt({
   const { mode, item } = state;
   const [name, setName] = useState(item?.name || "");
   const isForm = mode === "new" || mode === "rename";
+  const trash = mode === "trash" ? state.items : [];
   const clean = name.trim();
   const error =
     isForm && clean
@@ -285,6 +362,10 @@ export function EntryPrompt({
           new: "New folder",
           rename: "Rename",
           info: detailsLabel(item),
+          trash:
+            trash.length > 1
+              ? "Move " + trash.length + " items to trash?"
+              : "Move to trash?",
           delete: "Delete permanently?",
         }[mode]
       }
@@ -323,6 +404,8 @@ export function EntryPrompt({
               />
               {error && <span className="danger">{error}</span>}
             </label>
+          ) : mode === "trash" ? (
+            <TrashSelection items={trash} />
           ) : (
             <p className="break-words">
               Deleting “{item?.name}” from Trash cannot be undone. Confirm with
@@ -330,7 +413,12 @@ export function EntryPrompt({
             </p>
           )}
           <footer className="flex gap-2 justify-end mt-6">
-            <button type="button" className="secondary" onClick={close}>
+            <button
+              type="button"
+              className="secondary"
+              onClick={close}
+              data-initial-focus={!isForm || undefined}
+            >
               Cancel
             </button>
             <button
@@ -342,7 +430,9 @@ export function EntryPrompt({
                 ? "Create folder"
                 : mode === "rename"
                   ? "Save"
-                  : "Delete"}
+                  : mode === "trash"
+                    ? "Move to trash"
+                    : "Delete"}
             </button>
           </footer>
         </form>

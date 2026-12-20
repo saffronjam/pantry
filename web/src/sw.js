@@ -1,5 +1,12 @@
 self.addEventListener("install", (e) =>
-  e.waitUntil(caches.open(self.cacheName).then((c) => c.addAll(self.shell))),
+  // Make a complete new shell available on reload, even with other tabs open.
+  // Never force a reload over a transfer or a pending dialog.
+  e.waitUntil(
+    caches
+      .open(self.cacheName)
+      .then((c) => c.addAll(self.shell))
+      .then(() => self.skipWaiting()),
+  ),
 );
 self.addEventListener("activate", (e) =>
   e.waitUntil(

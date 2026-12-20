@@ -1,3 +1,4 @@
+import { ProtectedContent, sensitiveText } from "./sensitive";
 import { ext, type Entry } from "../files";
 
 export type Inspector =
@@ -68,6 +69,7 @@ export type TextPage = {
 export type Page = DataPage | GridPage | TextPage;
 export type Request = {
   file: Reader;
+  revealed?: boolean;
   name: string;
   inspector: Inspector;
   mode: Mode;
@@ -75,7 +77,11 @@ export type Request = {
   cursor?: Cursor;
   page?: number;
 };
-export type Reply = { page: Page } | { error: string } | { progress: number };
+export type Reply =
+  | { protected: true }
+  | { page: Page }
+  | { error: string }
+  | { progress: number };
 
 export type Reader = {
   size: number;
@@ -86,6 +92,7 @@ export class Remote implements Reader {
   constructor(
     public url: string,
     public size: number,
+    private revealed = false,
   ) {}
   slice(start: number, until = this.size) {
     const end = Math.min(until, this.size);
@@ -106,7 +113,10 @@ export class Remote implements Reader {
             ? "Session expired."
             : "File unavailable or changed. Reopen the preview.",
         );
-      return r.arrayBuffer();
+      const bytes = await r.arrayBuffer();
+      if (!this.revealed && sensitiveText(new TextDecoder().decode(bytes)))
+        throw new ProtectedContent();
+      return bytes;
     };
     return {
       arrayBuffer,

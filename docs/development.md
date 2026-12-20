@@ -10,7 +10,7 @@ just dev
 
 Open [localhost:4174](http://localhost:4174). The first run creates isolated media, backup and database directories in `.local`. Edit `.local/pantry.toml` to configure them. Run `just dev` again after changing the frontend.
 
-For video thumbnails, install FFmpeg with the `fd:` input protocol. The browser test also needs FFmpeg with the libvpx encoder to create its MKV sample. The container includes FFmpeg.
+For video thumbnails, install FFmpeg with the `fd:` input protocol. The browser test also needs FFmpeg with the libvpx encoder to create its MKV sample. The container includes FFmpeg. Install OpenSSL and `ssh-keygen` on the test host for temporary certificate and SSH fixtures.
 
 The sidebar shows `local` in development. `just build`, `just image` and the release workflow embed the version from `git describe --tags --match 'v[0-9]*' --always`. A tagged build shows `v0.1.3`, for example, and a later build might show `v0.1.3-2-gabc1234`. When building directly with Docker or Podman, pass `--build-arg PANTRY_VERSION="$(git describe --tags --match 'v[0-9]*' --always)"`.
 
@@ -33,7 +33,7 @@ The sidebar shows `local` in development. `just build`, `just image` and the rel
 - `api/src` contains the Axum server, WebAuthn and SQLite account state, location access checks and transfer worker.
 - `web/src` contains the TypeScript and React client. Bun bundles the interface with Tailwind. Radix provides dialogs and menus.
 - `web/src/inspect` reads bounded byte ranges for structured data, source and binary previews in a worker.
-- `tests/browser.mjs` creates its own accounts and files. It uses sample media from `mock/assets`. The production image excludes the prototype and fixtures.
+- `tests/browser.mjs` creates its own account and files. It uses sample media from `mock/assets`. The production image excludes the prototype and fixtures.
 
 The browser test includes a valid 60 MB JSON document and a sparse 3 GiB fixture with a JSON prefix to check the initial byte range. It never uses the development database.
 

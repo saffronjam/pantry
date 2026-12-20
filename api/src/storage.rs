@@ -12,6 +12,7 @@ pub fn routes() -> Router<App> {
         .route("/usage", get(usage))
         .route("/content", get(content))
         .route("/thumbnail", get(thumbnail))
+        .route("/inspect", get(inspect))
         .route("/marks", post(mark))
 }
 #[derive(Deserialize)]
@@ -682,6 +683,19 @@ async fn content(
         .header("content-length", len)
         .body(Body::from_stream(ReaderStream::new(f.take(len))))
         .unwrap())
+}
+async fn inspect(
+    State(app): State<App>,
+    Extension(u): Extension<User>,
+    Query(q): Query<Read>,
+) -> Api {
+    let (file, _) = read_file(&app, &u, &q)?;
+    let _permit = app.listings.acquire().await.map_err(|_| INTERNAL)?;
+    let result = tokio::task::spawn_blocking(move || certificates::summary(file))
+        .await
+        .map_err(|_| INTERNAL)??;
+    u.current(&app.db())?;
+    Ok(Json(result))
 }
 async fn thumbnail(
     State(app): State<App>,

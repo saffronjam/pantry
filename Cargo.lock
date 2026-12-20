@@ -1560,9 +1560,11 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "axum",
+ "base64ct",
  "image",
  "include_dir",
  "mime_guess",
+ "pkcs8",
  "rand 0.9.5",
  "rusqlite",
  "rustix",
@@ -1575,6 +1577,7 @@ dependencies = [
  "toml",
  "tower-http",
  "webauthn-rs",
+ "x509-cert",
 ]
 
 [[package]]

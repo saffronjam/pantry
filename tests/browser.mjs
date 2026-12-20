@@ -1,6 +1,9 @@
+import { checkShellUpdate } from "./upgrade.mjs";
+import { identityPreviews } from "./identities.mjs";
 import {
   cleanup,
   cli,
+  recovery,
   device,
   dir,
   errors,
@@ -141,6 +144,7 @@ const call = (pg, path, method = "GET", body, extra = {}) =>
     { path, method, body, extra },
   );
 try {
+  await checkShellUpdate(await device());
   const key = await start(true);
   await p.goto(url);
   await p.getByLabel("Username").waitFor();
@@ -149,12 +153,14 @@ try {
     "files?path=media",
     "content?path=media/server.rs",
     "transfers",
-    "admin",
     "me",
+    "inspect?path=media/alpine.jpg",
     "thumbnail?path=media/alpine.jpg",
     "usage?path=media",
   ])
     assert.equal((await call(p, path)).status, 401);
+  assert.equal((await call(p, "admin")).status, 404);
+  assert.equal((await p.request.get(url + "/enroll")).status(), 404);
   await p.getByLabel("First administrator enrollment key").fill(key);
   await p.getByLabel("Username").fill("alex");
   await p.getByLabel("Passkey name").fill("Desktop");
@@ -172,13 +178,50 @@ try {
     ).status,
     403,
   );
+  assert.equal(await p.getByLabel("Username").count(), 0);
+  assert.equal(await p.getByText("Set up an invited account").count(), 0);
+  for (const kind of ["enroll", "recover"]) {
+    assert.equal(
+      (
+        await call(p, "auth/start", "POST", {
+          kind,
+          name: "alex",
+          label: "unavailable",
+        })
+      ).status,
+      400,
+    );
+  }
+  await p.reload();
+  await btn("Sign in with passkey").waitFor();
+  await shot("login");
+  const login = await call(p, "auth/start", "POST", { kind: "login" });
+  assert.equal(login.status, 200);
+  assert.equal(login.data.publicKey.allowCredentials?.length ?? 0, 0);
+  assert.equal(login.data.publicKey.userVerification, "required");
   await click("Sign in with passkey");
   await p.getByText("This folder is empty").waitFor();
   const myFiles = p
     .locator(".sidebar")
     .getByRole("button", { name: "My files", exact: true });
-  assert.equal(await myFiles.getAttribute("data-folder"), "files");
-  assert.equal(await btn("General").count(), 0);
+  async function checkHome(sidebar, id, label) {
+    const home = sidebar.getByRole("button", { name: "My files", exact: true });
+    assert.equal(await home.getAttribute("data-folder"), id);
+    assert.equal(
+      await sidebar.locator('[data-folder="' + id + '"]').count(),
+      1,
+    );
+    assert.equal(
+      await sidebar.getByRole("button", { name: label, exact: true }).count(),
+      0,
+    );
+  }
+  await checkHome(p.locator(".sidebar"), "files", "General");
+  await p.goto(url + "/browse/files");
+  await p.getByText("This folder is empty").waitFor();
+  await checkHome(p.locator(".sidebar"), "files", "General");
+  assert.equal(await myFiles.getAttribute("aria-current"), "page");
+  await shot("home-default");
   const sidebarDrop = async (item, target) => {
     const box = await btn("Open " + item).boundingBox();
     const over = await btn(target).boundingBox();
@@ -226,10 +269,11 @@ try {
   await p.getByRole("menuitem", { name: "Media", exact: true }).click();
   await btn("My files location: Media").waitFor();
   await click("Close");
+  await btn("General").waitFor();
+  await checkHome(p.locator(".sidebar"), "media", "Media");
   await p.reload();
   await btn("General").waitFor();
-  assert.equal(await btn("Media").count(), 0);
-  assert.equal(await myFiles.getAttribute("data-folder"), "media");
+  await checkHome(p.locator(".sidebar"), "media", "Media");
   console.log(
     "My files configuration, account preference and sidebar drop targets passed",
   );
@@ -425,17 +469,51 @@ try {
   await btn("Open " + folder).waitFor();
   await p.goForward();
   await p.getByText("251", { exact: true }).waitFor();
+  await p.keyboard.press("Control+a");
+  await p.getByText("100 selected", { exact: true }).waitFor();
+  for (const mobile of [false, true]) {
+    if (mobile) await p.setViewportSize({ width: 390, height: 840 });
+    await click("Move selection to trash");
+    const dialog = p.getByRole("dialog", { name: "Move 100 items to trash?" });
+    const list = dialog.getByRole("list");
+    await list.waitFor();
+    const rows = list.getByRole("listitem");
+    assert.equal(await rows.count(), 100);
+    const more = dialog.getByText(/^\d+ more$/);
+    await dialog.getByText("93 more", { exact: true }).waitFor();
+    const actions = dialog.locator("footer");
+    const before = await actions.boundingBox();
+    assert(before && before.y + before.height <= p.viewportSize().height);
+    await shot(mobile ? "trash-100-mobile" : "trash-100");
+    await rows.nth(49).evaluate((row) => row.scrollIntoView({ block: "end" }));
+    await dialog.getByText("50 more", { exact: true }).waitFor();
+    await rows.last().scrollIntoViewIfNeeded();
+    await more.waitFor({ state: "hidden" });
+    assert(await list.evaluate((el) => el.scrollTop > 0));
+    assert.deepEqual(await actions.boundingBox(), before);
+    await list.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await dialog.getByText("93 more", { exact: true }).waitFor();
+    await click("Cancel");
+  }
+  await p.setViewportSize({ width: 1344, height: 824 });
+  await click("Clear selection");
+  console.log(
+    "100-item trash confirmation scrolls independently on desktop and mobile",
+  );
   await myFiles.click();
   await btn("Open Bakery.json").waitFor();
   console.log(
     "Loading delay, preview continuity, totals, deep links and history passed",
   );
   const me = (await call(p, "me")).data;
-  assert.equal(me.admin, true);
+  assert.equal(me.name, "alex");
+  assert.equal((await call(p, "admin")).status, 404);
   assert.equal(
     (await call(p, "admin", "POST", { action: "create", name: "second" }))
       .status,
-    428,
+    404,
   );
   assert.equal(
     (
@@ -806,14 +884,69 @@ try {
   await btn("Open invoice.txt").waitFor({ state: "detached" });
   await click("Open Archive");
   await btn("Open invoice.txt").waitFor();
+  const trashRequests = [];
+  p.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      request.url().endsWith("/api/v1/files") &&
+      request.postDataJSON().action === "trash"
+    )
+      trashRequests.push(request.postDataJSON().path);
+  });
+  const confirmTrash = p.getByRole("dialog", { name: /move .*to trash\?/i });
+  await click("Actions for invoice.txt");
+  await menuItem("Move to trash").click();
+  await confirmTrash.getByText("invoice.txt", { exact: true }).waitFor();
+  await click("Cancel");
   await btn("Open notes.txt").click({ modifiers: ["Control"] });
   await btn("Open invoice.txt").click({ modifiers: ["Control"] });
   await btn("Open notes.txt").click({ button: "right" });
   assert.equal(await menuItem("Rename").count(), 0);
   await menuItem("Move to trash").click();
+  await confirmTrash
+    .getByRole("heading", { name: "Move 2 items to trash?" })
+    .waitFor();
+  for (const name of ["invoice.txt", "notes.txt"])
+    await confirmTrash.getByText(name, { exact: true }).waitFor();
+  assert.equal(await confirmTrash.getByText(/^\d+ more$/).count(), 0);
+  await shot("trash-confirmation");
+  await click("Cancel");
+  await click("Move selection to trash");
+  await confirmTrash.waitFor();
+  await p.keyboard.press("Escape");
+  await confirmTrash.waitFor({ state: "detached" });
+  await p.keyboard.press("Delete");
+  await confirmTrash.waitFor();
+  await confirmTrash
+    .locator("button:focus")
+    .filter({ hasText: "Cancel" })
+    .waitFor();
+  assert.deepEqual(trashRequests, []);
+  await confirmTrash
+    .getByRole("button", { name: "Move to trash", exact: true })
+    .click();
   await p.getByText("This folder is empty").waitFor();
+  assert.equal(trashRequests.length, 2);
+  await click("Undo");
+  await btn("Open notes.txt").waitFor();
+  await btn("Open invoice.txt").waitFor();
+  await click("Actions for invoice.txt");
+  await menuItem("Move to trash").click();
+  await confirmTrash
+    .getByRole("button", { name: "Move to trash", exact: true })
+    .click();
+  await btn("Open invoice.txt").waitFor({ state: "detached" });
+  await btn("Open notes.txt").waitFor();
+  await click("Actions for notes.txt");
+  await menuItem("Move to trash").click();
+  await confirmTrash
+    .getByRole("button", { name: "Move to trash", exact: true })
+    .click();
+  await p.getByText("This folder is empty").waitFor();
+  assert.equal(trashRequests.length, 4);
   await click("Trash");
   await btn("Open invoice.txt").waitFor();
+  assert.equal(await p.getByText(/No automatic expiry/).count(), 0);
   await btn("Open invoice.txt").click({ button: "right" });
   await menuItem("Delete permanently").click();
   await p.getByText(/cannot be undone/).waitFor();
@@ -990,99 +1123,97 @@ try {
   console.log(
     "Upload toast, pause, expandable batch and byte-weighted progress passed",
   );
+  await identityPreviews({ dir, p, click, btn, shot, call });
   await click("Settings");
   await p.getByRole("menuitem", { name: "Account settings" }).click();
   assert.equal(await btn("Rename passkey Desktop").locator("svg").count(), 1);
   assert.equal(await btn("Remove passkey Desktop").locator("svg").count(), 1);
   assert(await btn("Remove passkey Desktop").isDisabled());
   await shot("passkeys");
-  await click("Manage users");
-  await p.getByLabel("New username").fill("reader");
-  await click("Create account");
-  await p.getByText("Awaiting enrollment").waitFor();
-  const reader = await device();
-  await reader.goto(url + "/enroll");
-  await reader.getByLabel("Username").fill("reader");
-  await reader.getByLabel("Passkey name").fill("Phone");
-  await click("Create passkey", reader);
-  await reader.getByText(/Match code/).waitFor();
-  const code = (await reader.getByText(/Match code/).innerText()).match(
-    /\d{10}/,
-  )[0];
-  await click("Refresh requests");
-  await click("Approve Phone · " + code);
-  await p.getByText("1 passkey(s)", { exact: false }).nth(1).waitFor();
-  await click("Sign in with passkey", reader);
-  await reader
-    .getByText(/No locations assigned/)
-    .first()
-    .waitFor();
-  assert.equal((await call(reader, "admin")).status, 403);
-  assert.equal((await call(reader, "files?path=media")).status, 403);
-  assert.equal((await call(reader, "usage?path=media")).status, 403);
-  assert.equal(
-    (await call(reader, "thumbnail?path=media/alpine.jpg")).status,
-    403,
-  );
-  await p.getByLabel("reader access to Media").selectOption("read");
-  await p.waitForFunction(
-    () =>
-      document.querySelector('select[aria-label="reader access to Media"]')
-        .value === "read" && !document.querySelector("fieldset").disabled,
-  );
-  await reader.reload();
-  await reader.getByLabel("Username").fill("reader");
-  await click("Sign in with passkey", reader);
-  await btn("Open Bakery.json", reader).waitFor();
-  assert.equal(
-    await btn("My files", reader).getAttribute("data-folder"),
-    "media",
-  );
-  assert.equal(
-    (await call(reader, "account", "POST", { action: "home", id: "files" }))
-      .status,
-    403,
-  );
-  assert.equal((await call(reader, "files?path=files")).status, 403);
-  assert.equal(
-    (await call(reader, "transfers", "POST", { dest: "media/a", size: 1 }))
-      .status,
-    403,
-  );
-  assert.equal(
-    (await call(reader, "content?path=backups/test.txt")).status,
-    403,
-  );
+  assert.equal(await btn("Manage users").count(), 0);
   await click("Close");
+  const db = new Database(dir + "/data/pantry.db");
+  // Exercise an existing account's limited access without any management API.
+  const owner = db.query("SELECT id,grants FROM users WHERE name='alex'").get();
+  const grants = (value) =>
+    db.run("UPDATE users SET grants=? WHERE id=?", [value, owner.id]);
+  grants("{}");
+  for (const path of [
+    "files?path=media",
+    "usage?path=media",
+    "inspect?path=media/alpine.jpg",
+    "thumbnail?path=media/alpine.jpg",
+  ])
+    assert.equal((await call(p, path)).status, 403);
+  grants(JSON.stringify({ media: "read" }));
+  assert.equal((await call(p, "me")).data.locations[0].id, "media");
+  assert.equal(
+    (await call(p, "account", "POST", { action: "home", id: "files" })).status,
+    403,
+  );
+  assert.equal((await call(p, "files?path=files")).status, 403);
+  assert.equal(
+    (await call(p, "transfers", "POST", { dest: "media/a", size: 1 })).status,
+    403,
+  );
+  assert.equal((await call(p, "content?path=backups/test.txt")).status, 403);
+  grants(owner.grants);
   await p.setViewportSize({ width: 390, height: 840 });
   await click("Navigation");
+  await checkHome(p.locator(".drawer .sidebar"), "media", "Media");
   await p.locator(".drawer .theme-toggle").click();
   await p.keyboard.press("Escape");
   await click("Open Bakery.json");
   await p.waitForSelector(".tree-line");
   await shot("mobile");
   await click("Close preview");
+  assert.notEqual(cli("recover", "alex", "1234567890").exitCode, 0);
+  const cancelled = await recovery("alex");
+  assert.notEqual(await cancelled.finish(""), 0);
+  assert.equal((await call(p, "me")).status, 200);
   const replacement = await device();
-  await replacement.goto(url + "/enroll");
-  await click("Last administrator recovery", replacement);
-  await replacement.getByLabel("Username").fill("alex");
-  await replacement.getByLabel("Passkey name").fill("Replacement");
-  await click("Create passkey", replacement);
-  const recovery = (
-    await replacement.getByText(/Match code/).innerText()
-  ).match(/\d{10}/)[0];
-  assert.equal((await call(replacement, "me")).status, 401);
-  const recover = () => cli("recover", "alex", recovery).exitCode;
-  assert.equal(recover(), 0);
-  assert.notEqual(recover(), 0);
+  const consoleSession = await recovery("alex");
+  const sent = [];
+  replacement.on("request", (r) => {
+    if (r.url().includes("/api/")) sent.push(r.url());
+  });
+  await replacement.goto(consoleSession.link);
+  await click("Create replacement passkey", replacement);
+  const answer = await replacement.getByLabel("Passkey response").inputValue();
+  assert.deepEqual(sent, []);
+  assert.equal((await call(p, "me")).status, 200);
+  assert.equal(await consoleSession.finish(answer), 0);
   assert.equal((await call(p, "me")).status, 401);
+  assert.equal(db.query("SELECT COUNT(*) AS n FROM users").get().n, 1);
+  assert.equal(db.query("SELECT id FROM users").get().id, owner.id);
+  const another = await recovery("alex");
+  assert.notEqual(await another.finish(answer), 0);
+  await replacement.goto(url);
   await click("Sign in with passkey", replacement);
   await btn("Open Bakery.json", replacement).waitFor();
   console.log(
-    "Last administrator recovery, code consumption and session revocation passed",
+    "Console recovery, cancellation, single-use registration and session revocation passed",
   );
-  const db = new Database(dir + "/data/pantry.db");
-  db.run("UPDATE sessions SET touched=unixepoch()-86401");
+  assert.equal((await call(replacement, "logout", "POST", {})).status, 200);
+  await replacement.reload();
+  await btn("Sign in with passkey", replacement).waitFor();
+  // Simulate cancellation of the account picker, then use real WebAuthn with an allow list.
+  await replacement.evaluate(() => {
+    navigator.credentials.get = async () => {
+      delete navigator.credentials.get;
+      throw new DOMException("Cancelled", "NotAllowedError");
+    };
+  });
+  await click("Sign in with passkey", replacement);
+  await click("Use a username with an older key", replacement);
+  await replacement.getByLabel("Username").fill("alex");
+  await click("Sign in with passkey", replacement);
+  await btn("Open Bakery.json", replacement).waitFor();
+  console.log("Username fallback after cancelling the passkey picker passed");
+  assert.equal(
+    db.run("UPDATE sessions SET touched=unixepoch()-86401").changes,
+    1,
+  );
   assert.equal((await call(replacement, "me")).status, 401);
   db.close();
   await p.evaluate(() => navigator.serviceWorker.ready);
@@ -1097,9 +1228,7 @@ try {
     cache.flat().length > 0 && !cache.flat().some((v) => v.includes("/api/")),
   );
   assert.equal(errors.length, 0);
-  console.log(
-    "Approval, location isolation, mobile, expiry and shell caching passed",
-  );
+  console.log("Location isolation, mobile, expiry and shell caching passed");
 } catch (e) {
   console.error(
     (await p.locator("body").innerText())

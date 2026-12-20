@@ -363,7 +363,6 @@ fn run(app: &App, t: &Transfer) -> Result<()> {
         id: t.owner.clone(),
         epoch: t.epoch,
         grants: serde_json::from_str(&grants)?,
-        admin: false,
         sid: String::new(),
         name: String::new(),
     };

@@ -1,6 +1,6 @@
 use super::*;
 use axum::{Extension, extract::ConnectInfo, routing::post};
-use rand::Rng;
+use base64ct::{Base64UrlUnpadded, Encoding};
 use std::net::SocketAddr;
 
 // Only these endpoints can run before a session exists.
@@ -15,7 +15,6 @@ pub fn private() -> Router<App> {
         .route("/me", get(me))
         .route("/logout", post(logout))
         .route("/account", post(change))
-        .route("/admin", get(users).post(admin))
 }
 // A NULL setup hash is the durable marker that initial enrollment is closed.
 fn issue(db: &Connection) -> anyhow::Result<String> {
@@ -34,7 +33,7 @@ pub fn init(db: &mut Connection, origin: &str) -> anyhow::Result<()> {
         "DELETE FROM sessions WHERE touched<=?1 OR created<=?2",
         params![now() - 86400, now() - 604800],
     )?;
-    tx.execute("DELETE FROM pending WHERE expires<=?1", [now()])?;
+
     tx.commit()?;
     if let Some(key) = key {
         println!("Initial setup at {origin}/setup\nEnrollment key (15 minutes): {key}")
@@ -65,7 +64,7 @@ pub fn grant_admin_location(
         params![serde_json::to_string(&grants)?, id],
     )?;
     tx.execute("DELETE FROM sessions WHERE owner=?1", [&id])?;
-    tx.execute("DELETE FROM pending WHERE owner=?1", [&id])?;
+
     tx.commit()?;
     println!("Granted {access} access to {location} for {user}. Sign in again.");
     Ok(())
@@ -78,36 +77,12 @@ pub fn command(db: &mut Connection, args: &[String]) -> anyhow::Result<()> {
             anyhow::ensure!(!path.exists(), "Backup destination exists");
             db.backup("main", path, None)?;
             let backup = Connection::open(path)?;
-            backup.execute_batch("DELETE FROM sessions;DELETE FROM pending;UPDATE instance SET setup='' WHERE setup IS NOT NULL;VACUUM;")?;
+            backup.execute_batch("DELETE FROM sessions;DROP TABLE IF EXISTS pending;UPDATE instance SET setup='' WHERE setup IS NOT NULL;VACUUM;")?;
             let ok: String = backup.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
             anyhow::ensure!(ok == "ok", "Backup failed integrity check")
         }
-        "recover" if args.len() == 3 => {
-            let tx = db.transaction()?;
-            let uid: String = tx.query_row(
-                "WITH active AS (
-                   SELECT id,name FROM users WHERE admin=1 AND disabled=0
-                   AND EXISTS(SELECT 1 FROM keys WHERE owner=users.id)
-                 ) SELECT id FROM active WHERE name=?1 AND (SELECT count(*) FROM active)=1",
-                [&args[1]],
-                |r| r.get(0),
-            )?;
-            let (label, data): (String, String) = tx.query_row(
-                "SELECT label,credential FROM pending WHERE owner=?1 AND code=?2 AND expires>?3",
-                params![uid, args[2], now()],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
-            tx.execute("DELETE FROM sessions WHERE owner=?1", [&uid])?;
-            tx.execute("DELETE FROM keys WHERE owner=?1", [&uid])?;
-            tx.execute("DELETE FROM pending WHERE owner=?1", [&uid])?;
-            tx.execute("UPDATE users SET epoch=epoch+1 WHERE id=?1", [&uid])?;
-            save_key(&tx, &uid, &label, &serde_json::from_str(&data)?)
-                .map_err(|_| anyhow::anyhow!("Cannot register key"))?;
-            tx.commit()?;
-            println!("Recovery completed. Sign in with the new passkey.")
-        }
         _ => anyhow::bail!(
-            "Usage: pantry [reissue | recover USER CODE | backup DESTINATION | grant-admin-location USER LOCATION]"
+            "Usage: pantry [reissue | recover USER | backup DESTINATION | grant-admin-location USER LOCATION]"
         ),
     }
     Ok(())
@@ -117,7 +92,6 @@ pub fn command(db: &mut Connection, args: &[String]) -> anyhow::Result<()> {
 pub struct User {
     pub id: String,
     pub name: String,
-    pub admin: bool,
     pub grants: HashMap<String, String>,
     pub epoch: i64,
     pub sid: String,
@@ -153,30 +127,33 @@ fn session(db: &Connection, h: &HeaderMap) -> Result<User> {
     if digest.is_empty() {
         return Err(AUTH);
     }
-    let (mut user, grants) = db
+    let t = now();
+    let (mut user, grants, touched) = db
         .query_row(
-            "SELECT u.id,u.name,u.admin,u.grants,u.epoch,s.id
+            "SELECT u.id,u.name,u.grants,u.epoch,s.id,s.touched
          FROM users u JOIN sessions s ON s.owner=u.id
          WHERE s.digest=?1 AND s.touched>?2 AND s.created>?3 AND u.disabled=0",
-            params![digest, now() - 86400, now() - 604800],
+            params![digest, t - 86400, t - 604800],
             |r| {
                 let user = User {
                     id: r.get(0)?,
                     name: r.get(1)?,
-                    admin: r.get(2)?,
                     grants: HashMap::new(),
-                    epoch: r.get(4)?,
-                    sid: r.get(5)?,
+                    epoch: r.get(3)?,
+                    sid: r.get(4)?,
                 };
-                Ok((user, r.get::<_, String>(3)?))
+                Ok((user, r.get::<_, String>(2)?, r.get::<_, i64>(5)?))
             },
         )
         .map_err(|_| AUTH)?;
     user.grants = serde_json::from_str(&grants)?;
-    db.execute(
-        "UPDATE sessions SET touched=?1 WHERE id=?2 AND touched<?3",
-        params![now(), user.sid, now() - 30],
-    )?;
+    if touched < t - 30 {
+        // Only refresh the activity timestamp we actually checked.
+        db.execute(
+            "UPDATE sessions SET touched=?1 WHERE id=?2 AND touched=?3",
+            params![t, user.sid, touched],
+        )?;
+    }
     Ok(user)
 }
 pub async fn guard(State(app): State<App>, mut req: Request, next: Next) -> Result<Response> {
@@ -184,16 +161,30 @@ pub async fn guard(State(app): State<App>, mut req: Request, next: Next) -> Resu
     req.extensions_mut().insert(user);
     Ok(next.run(req).await)
 }
+// A discoverable sign-in binds the account only after validating the assertion.
+// Account changes and legacy credentials are already bound at challenge time.
 enum Ceremony {
-    Register(PasskeyRegistration, String, String),
-    Login(PasskeyAuthentication),
+    Setup {
+        registration: PasskeyRegistration,
+        proof: String,
+        id: String,
+        name: String,
+        label: String,
+    },
+    Add {
+        registration: PasskeyRegistration,
+        user: User,
+        label: String,
+    },
+    Discover(DiscoverableAuthentication),
+    Authenticate {
+        state: PasskeyAuthentication,
+        id: String,
+        epoch: i64,
+        sid: Option<String>,
+    },
 }
 struct Flow {
-    kind: String,
-    name: String,
-    id: String,
-    epoch: i64,
-    sid: String,
     expires: i64,
     ceremony: Ceremony,
 }
@@ -224,21 +215,126 @@ fn keys(db: &Connection, id: &str) -> Result<Vec<Passkey>> {
         .map(|s| Ok(serde_json::from_str(&s?)?))
         .collect()
 }
-fn keyid(key: &Passkey) -> String {
-    let bytes: &[u8] = key.cred_id().as_ref();
+fn key_label(label: &str) -> Result<String> {
+    let label = label.trim();
+    if label.is_empty() || label.len() > 72 {
+        return Err(BAD);
+    }
+    Ok(label.to_owned())
+}
+fn registration(
+    web: &Webauthn,
+    id: &str,
+    name: &str,
+    known: &[Passkey],
+) -> Result<(Value, PasskeyRegistration)> {
+    let (options, state) = web
+        .start_passkey_registration(
+            Uuid::parse_str(id).map_err(|_| BAD)?,
+            name,
+            name,
+            Some(known.iter().map(|k| k.cred_id().clone()).collect()),
+        )
+        .map_err(|_| BAD)?;
+    // The general passkey builder permits non-resident credentials by default.
+    let mut options = serde_json::to_value(options)?;
+    let selection = &mut options["publicKey"]["authenticatorSelection"];
+    selection["residentKey"] = json!("required");
+    selection["requireResidentKey"] = json!(true);
+    Ok((options, state))
+}
+
+fn sole_admin(db: &Connection, origin: &str, user: &str) -> anyhow::Result<(String, i64)> {
+    Ok(db.query_row(
+        "WITH active AS (SELECT id,name,epoch FROM users WHERE admin=1 AND disabled=0
+         AND EXISTS(SELECT 1 FROM keys WHERE owner=users.id))
+         SELECT id,epoch FROM active WHERE name=?1 AND (SELECT count(*) FROM active)=1
+         AND EXISTS(SELECT 1 FROM instance WHERE origin=?2 AND setup IS NULL)",
+        params![user, origin],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?)
+}
+
+// Only the process attached to the operator's terminal holds the challenge
+// state. The browser handles the authenticator, with no recovery HTTP API.
+pub fn recover(
+    db: &mut Connection,
+    web: &Webauthn,
+    origin: &str,
+    user: &str,
+) -> anyhow::Result<()> {
+    use std::io::{BufRead, Read, Write};
+    let (id, epoch) = sole_admin(db, origin, user)?;
+    let (options, state) = registration(web, &id, user, &[])
+        .map_err(|_| anyhow::anyhow!("Cannot start registration"))?;
+    let payload = Base64UrlUnpadded::encode_string(&serde_json::to_vec(&options["publicKey"])?);
+    let started = std::time::Instant::now();
+    println!(
+        "Open this link on your own device within five minutes:\n{origin}/setup#passkey={payload}"
+    );
+    println!(
+        "Paste the response from that device to replace all passkeys and end all sessions for {user}. Press Ctrl+C to cancel."
+    );
+    std::io::stdout().flush()?;
+    let mut line = String::new();
+    std::io::stdin().lock().take(65536).read_line(&mut line)?;
+    anyhow::ensure!(
+        started.elapsed().as_secs() < 300 && line.len() < 65536,
+        "Recovery cancelled or expired"
+    );
+    let key = web.finish_passkey_registration(&serde_json::from_str(line.trim())?, &state)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    anyhow::ensure!(
+        sole_admin(&tx, origin, user)? == (id.clone(), epoch),
+        "Account changed"
+    );
+    tx.execute("DELETE FROM sessions WHERE owner=?1", [&id])?;
+    tx.execute("DELETE FROM keys WHERE owner=?1", [&id])?;
+    tx.execute("UPDATE users SET epoch=epoch+1 WHERE id=?1", [&id])?;
+    save_key(&tx, &id, "Recovered passkey", &key)
+        .map_err(|_| anyhow::anyhow!("Cannot register key"))?;
+    tx.commit()?;
+    println!("Recovery completed. Sign in with the new passkey.");
+    Ok(())
+}
+
+fn matching_key(
+    db: &Connection,
+    owner: &str,
+    credential: &[u8],
+    epoch: Option<i64>,
+) -> Result<Passkey> {
+    let stored: String = db
+        .query_row(
+            "SELECT k.credential FROM keys k JOIN users u ON u.id=k.owner
+         WHERE u.id=?1 AND k.id=?2 AND u.disabled=0 AND (?3 IS NULL OR u.epoch=?3)",
+            params![owner, keyid(credential), epoch],
+            |r| r.get(0),
+        )
+        .map_err(|_| AUTH)?;
+    serde_json::from_str(&stored).map_err(|_| AUTH)
+}
+fn keyid(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(bytes))
 }
 fn save_key(db: &Connection, uid: &str, label: &str, key: &Passkey) -> Result<()> {
     db.execute(
         "INSERT INTO keys VALUES(?1,?2,?3,?4,?5)",
-        params![keyid(key), uid, label, serde_json::to_string(key)?, now()],
+        params![
+            keyid(key.cred_id().as_ref()),
+            uid,
+            label,
+            serde_json::to_string(key)?,
+            now()
+        ],
     )?;
     Ok(())
 }
 #[derive(Deserialize)]
 struct Begin {
     kind: String,
+    #[serde(default)]
     name: String,
     #[serde(default)]
     key: String,
@@ -272,91 +368,93 @@ async fn start(
     if hits.1 > 60 || flows.entries.len() >= 512 {
         return Err(Error(StatusCode::TOO_MANY_REQUESTS, "Try again later"));
     }
-    let name = username(&input.name)?;
-    let kind = input.kind;
     let db = app.db();
-    let mut sid = String::new();
-    let mut setup = String::new();
-    let (id, epoch) = if kind == "setup" {
-        setup = hash(&input.key);
-        if !db
-            .query_row(
-                "SELECT setup=?1 AND expires>?2 FROM instance",
-                params![setup, t],
-                |r| r.get::<_, bool>(0),
-            )
-            .unwrap_or(false)
-        {
-            return Err(DENIED);
-        }
-        (Uuid::from_bytes(rand::random()).to_string(), 0)
-    } else {
-        db.query_row(
-            "SELECT id,epoch FROM users WHERE name=?1 AND disabled=0",
-            [&name],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
-        )
-        .map_err(|_| AUTH)?
-    };
-    if matches!(kind.as_str(), "add" | "verify") {
-        let u = session(&db, &h)?;
-        if u.id != id {
-            return Err(DENIED);
-        }
-        if kind == "add" {
-            u.fresh(&db)?
-        }
-        sid = u.sid;
-    }
-    let known = keys(&db, &id)?;
-    let (options, ceremony) = match kind.as_str() {
-        "setup" | "add" | "enroll" | "recover" => {
-            if kind == "enroll" && !known.is_empty() {
-                return Err(DENIED);
-            }
-            if kind == "recover"
-                && !db.query_row("SELECT admin FROM users WHERE id=?1", [&id], |r| {
-                    r.get::<_, bool>(0)
-                })?
-            {
-                return Err(DENIED);
-            }
-            let label = input.label.trim().to_string();
-            if label.is_empty() || label.len() > 72 {
-                return Err(BAD);
-            }
+    let (options, ceremony) = match input.kind.as_str() {
+        "login" if input.name.is_empty() => {
             let (options, state) = app
                 .web
-                .start_passkey_registration(
-                    Uuid::parse_str(&id).map_err(|_| BAD)?,
-                    &name,
-                    &name,
-                    Some(known.iter().map(|k| k.cred_id().clone()).collect()),
-                )
-                .map_err(|_| BAD)?;
+                .start_discoverable_authentication()
+                .map_err(|_| AUTH)?;
             (
-                serde_json::to_value(options)?,
-                Ceremony::Register(state, label, setup),
+                json!({"publicKey":options.public_key}),
+                Ceremony::Discover(state),
             )
         }
-        "verify" | "login" if !known.is_empty() => {
+        "setup" => {
+            let name = username(&input.name)?;
+            let proof = hash(&input.key);
+            let valid: bool = db.query_row(
+                "SELECT setup IS NOT NULL AND setup=?1 AND expires>?2 AND NOT EXISTS(SELECT 1 FROM users) FROM instance",
+                params![proof, t], |r|r.get(0))?;
+            if !valid {
+                return Err(DENIED);
+            }
+            let id = Uuid::from_bytes(rand::random()).to_string();
+            let label = key_label(&input.label)?;
+            let (options, registration) = registration(&app.web, &id, &name, &[])?;
+            (
+                options,
+                Ceremony::Setup {
+                    registration,
+                    proof,
+                    id,
+                    name,
+                    label,
+                },
+            )
+        }
+        "add" => {
+            let user = session(&db, &h)?;
+            let label = key_label(&input.label)?;
+            user.fresh(&db)?;
+            let (options, registration) =
+                registration(&app.web, &user.id, &user.name, &keys(&db, &user.id)?)?;
+            (
+                options,
+                Ceremony::Add {
+                    registration,
+                    user,
+                    label,
+                },
+            )
+        }
+        "verify" | "login" => {
+            let (id, epoch, sid) = if input.kind == "verify" {
+                let u = session(&db, &h)?;
+                (u.id, u.epoch, Some(u.sid))
+            } else {
+                // Older security keys require the user's credential list.
+                db.query_row(
+                    "SELECT id,epoch FROM users WHERE name=?1 AND disabled=0",
+                    [username(&input.name)?],
+                    |r| Ok((r.get(0)?, r.get(1)?, None)),
+                )
+                .map_err(|_| AUTH)?
+            };
+            let known = keys(&db, &id)?;
+            if known.is_empty() {
+                return Err(AUTH);
+            }
             let (options, state) = app
                 .web
                 .start_passkey_authentication(&known)
                 .map_err(|_| AUTH)?;
-            (serde_json::to_value(options)?, Ceremony::Login(state))
+            (
+                serde_json::to_value(options)?,
+                Ceremony::Authenticate {
+                    state,
+                    id,
+                    epoch,
+                    sid,
+                },
+            )
         }
-        _ => return Err(AUTH),
+        _ => return Err(BAD),
     };
     let secret = token();
     flows.entries.insert(
         hash(&secret),
         Flow {
-            kind,
-            name,
-            id,
-            epoch,
-            sid,
             expires: t + 120,
             ceremony,
         },
@@ -380,77 +478,103 @@ async fn finish(
         .ok_or(AUTH)?;
     let mut db = app.db();
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    if f.kind != "setup"
-        && !tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM users WHERE id=?1 AND disabled=0 AND epoch=?2)",
-            params![f.id, f.epoch],
-            |r| r.get::<_, bool>(0),
-        )?
-    {
-        return Err(AUTH);
-    }
-    if !f.sid.is_empty() && session(&tx, &h)?.sid != f.sid {
-        return Err(AUTH);
-    }
     let mut response = Json(json!({"ok":true})).into_response();
-    match f.ceremony {
-        Ceremony::Register(state, label, setup) => {
+    let (event, uid) = match f.ceremony {
+        Ceremony::Setup {
+            registration,
+            proof,
+            id,
+            name,
+            label,
+        } => {
             let key = app
                 .web
-                .finish_passkey_registration(&serde_json::from_value(input)?, &state)
+                .finish_passkey_registration(&serde_json::from_value(input)?, &registration)
                 .map_err(|_| AUTH)?;
-            if f.kind == "setup" {
-                if tx.execute("UPDATE instance SET setup=NULL,expires=0 WHERE setup=?1 AND expires>?2 AND NOT EXISTS(SELECT 1 FROM users)",params![setup,now()])?!=1{return Err(DENIED)}
-                let grants: HashMap<_, _> =
-                    app.roots.iter().map(|(id, r)| (id, r.access())).collect();
-                tx.execute(
-                    "INSERT INTO users(id,name,admin,grants) VALUES(?1,?2,1,?3)",
-                    params![f.id, f.name, serde_json::to_string(&grants)?],
-                )?;
-                save_key(&tx, &f.id, &label, &key)?;
-            } else if f.kind == "add" {
-                save_key(&tx, &f.id, &label, &key)?
-            } else {
-                if f.kind == "enroll" && !keys(&tx, &f.id)?.is_empty() {
-                    return Err(DENIED);
-                }
-                let code = format!("{:010}", rand::rng().random_range(0..10_000_000_000u64));
-                tx.execute("DELETE FROM pending WHERE expires<=?1", [now()])?;
-                tx.execute(
-                    "INSERT INTO pending VALUES(?1,?2,?3,?4,?5)",
-                    params![code, f.id, label, serde_json::to_string(&key)?, now() + 300],
-                )?;
-                response = Json(json!({"code":code})).into_response();
-            }
+            if tx.execute("UPDATE instance SET setup=NULL,expires=0 WHERE setup=?1 AND expires>?2 AND NOT EXISTS(SELECT 1 FROM users)",params![proof,now()])?!=1{return Err(DENIED)}
+            let grants: HashMap<_, _> = app.roots.iter().map(|(id, r)| (id, r.access())).collect();
+            tx.execute(
+                "INSERT INTO users(id,name,admin,grants) VALUES(?1,?2,1,?3)",
+                params![id, name, serde_json::to_string(&grants)?],
+            )?;
+            save_key(&tx, &id, &label, &key)?;
+            ("setup", id)
         }
-        Ceremony::Login(state) => {
-            let assertion: PublicKeyCredential = serde_json::from_value(input)?;
-            if let Some(handle) = assertion.get_user_unique_id()
-                && handle != Uuid::parse_str(&f.id).map_err(|_| AUTH)?.as_bytes()
-            {
+        Ceremony::Add {
+            registration,
+            user,
+            label,
+        } => {
+            user.current(&tx)?;
+            if session(&tx, &h)?.sid != user.sid {
                 return Err(AUTH);
             }
-            let checked = app
+            let key = app
                 .web
-                .finish_passkey_authentication(&assertion, &state)
+                .finish_passkey_registration(&serde_json::from_value(input)?, &registration)
                 .map_err(|_| AUTH)?;
-            if !checked.user_verified() {
+            save_key(&tx, &user.id, &label, &key)?;
+            ("add", user.id)
+        }
+        ceremony => {
+            let assertion: PublicKeyCredential = serde_json::from_value(input)?;
+            let (id, sid, mut key, checked) = match ceremony {
+                Ceremony::Discover(state) => {
+                    let (handle, cred_id) = app
+                        .web
+                        .identify_discoverable_authentication(&assertion)
+                        .map_err(|_| AUTH)?;
+                    let id = handle.to_string();
+                    let key = matching_key(&tx, &id, cred_id, None)?;
+                    let checked = app
+                        .web
+                        .finish_discoverable_authentication_v2(&assertion, state, &key)
+                        .map_err(|_| AUTH)?;
+                    (id, None, key, checked)
+                }
+                Ceremony::Authenticate {
+                    state,
+                    id,
+                    epoch,
+                    sid,
+                } => {
+                    if let Some(expected) = &sid
+                        && session(&tx, &h)?.sid != *expected
+                    {
+                        return Err(AUTH);
+                    }
+                    if let Some(handle) = assertion.get_user_unique_id()
+                        && handle != Uuid::parse_str(&id).map_err(|_| AUTH)?.as_bytes()
+                    {
+                        return Err(AUTH);
+                    }
+                    let key = matching_key(&tx, &id, assertion.get_credential_id(), Some(epoch))?;
+                    let checked = app
+                        .web
+                        .finish_passkey_authentication(&assertion, &state)
+                        .map_err(|_| AUTH)?;
+                    (id, sid, key, checked)
+                }
+                _ => unreachable!(),
+            };
+            if !checked.user_verified() || checked.cred_id() != key.cred_id() {
                 return Err(AUTH);
             }
-            let mut key = keys(&tx, &f.id)?
-                .into_iter()
-                .find(|k| k.cred_id() == checked.cred_id())
-                .ok_or(AUTH)?;
             key.update_credential(&checked);
             tx.execute(
-                "UPDATE keys SET credential=?1 WHERE id=?2",
-                params![serde_json::to_string(&key)?, keyid(&key)],
+                "UPDATE keys SET credential=?1 WHERE id=?2 AND owner=?3",
+                params![
+                    serde_json::to_string(&key)?,
+                    keyid(key.cred_id().as_ref()),
+                    id
+                ],
             )?;
-            if f.kind == "verify" {
+            if let Some(sid) = sid {
                 tx.execute(
                     "UPDATE sessions SET fresh=?1 WHERE id=?2",
-                    params![now(), f.sid],
+                    params![now(), sid],
                 )?;
+                ("verify", id)
             } else {
                 let secret = token();
                 let device = h
@@ -464,13 +588,14 @@ async fn finish(
                     "DELETE FROM sessions WHERE digest=?1 OR touched<=?2 OR created<=?3",
                     params![cookie(&h, "__Host-pantry"), now() - 86400, now() - 604800],
                 )?;
-                tx.execute("INSERT INTO sessions(id,digest,owner,created,touched,device) VALUES(?1,?2,?3,?4,?4,?5)",params![token(),hash(&secret),f.id,now(),device])?;
+                tx.execute("INSERT INTO sessions(id,digest,owner,created,touched,device) VALUES(?1,?2,?3,?4,?4,?5)",params![token(),hash(&secret),id,now(),device])?;
                 response = with_cookie(json!({"ok":true}), "pantry", &secret, 604800);
+                ("login", id)
             }
         }
-    }
+    };
     tx.commit()?;
-    eprintln!("security event={} user={}", f.kind, f.id);
+    eprintln!("security event={event} user={uid}");
     Ok(response)
 }
 fn rows(db: &Connection, sql: &str, uid: &str) -> Result<Vec<Value>> {
@@ -500,7 +625,7 @@ async fn me(State(app): State<App>, Extension(u): Extension<User>) -> Api {
         &u.id,
     )?;
     Ok(Json(
-        json!({"id":u.id,"name":u.name,"admin":u.admin,"credentials":credentials,"sessions":sessions,"sid":u.sid,"locations":storage::locations(&app,&u,home.as_deref())}),
+        json!({"id":u.id,"name":u.name,"credentials":credentials,"sessions":sessions,"sid":u.sid,"locations":storage::locations(&app,&u,home.as_deref())}),
     ))
 }
 async fn logout(State(app): State<App>, Extension(u): Extension<User>) -> Result<Response> {
@@ -515,10 +640,6 @@ struct Change {
     id: String,
     #[serde(default)]
     name: String,
-    #[serde(default)]
-    grants: HashMap<String, String>,
-    #[serde(default)]
-    admin: bool,
 }
 async fn change(
     State(app): State<App>,
@@ -569,105 +690,6 @@ async fn change(
     eprintln!("security event={} user={}", q.action, u.id);
     Ok(Json(json!({"ok":true})))
 }
-async fn users(State(app): State<App>, Extension(u): Extension<User>) -> Api {
-    if !u.admin {
-        return Err(DENIED);
-    }
-    let db = app.db();
-    u.current(&db)?;
-    let users = rows(
-        &db,
-        "SELECT json_object('id',id,'name',name,'admin',admin,'disabled',disabled,'grants',json(grants),'keys',(SELECT count(*) FROM keys WHERE owner=users.id)) FROM users WHERE ?1<>'' ORDER BY name",
-        &u.id,
-    )?;
-    let pending = rows(
-        &db,
-        "SELECT json_object('id',owner,'label',label,'code',code) FROM pending WHERE expires>unixepoch() AND owner<>?1 AND NOT EXISTS(SELECT 1 FROM keys WHERE keys.owner=pending.owner)",
-        &u.id,
-    )?;
-    let roots: Vec<_> = app
-        .roots
-        .iter()
-        .map(|(id, r)| json!({"id":id,"name":r.name,"access":r.access()}))
-        .collect();
-    Ok(Json(json!({"users":users,"pending":pending,"roots":roots})))
-}
-async fn admin(
-    State(app): State<App>,
-    Extension(u): Extension<User>,
-    Json(q): Json<Change>,
-) -> Api {
-    if !u.admin {
-        return Err(DENIED);
-    }
-    let _write = app.writes.lock().await;
-    let mut db = app.db();
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    u.fresh(&tx)?;
-    let id = q.id;
-    if id == u.id {
-        return Err(DENIED);
-    }
-    match q.action.as_str() {
-        "create" => {
-            tx.execute(
-                "INSERT INTO users(id,name,admin,grants) VALUES(?1,?2,?3,'{}')",
-                params![
-                    Uuid::from_bytes(rand::random()).to_string(),
-                    username(&q.name)?,
-                    q.admin
-                ],
-            )?;
-        }
-        "approve" => {
-            let (uid, label, data): (String, String, String) = tx.query_row(
-                "SELECT owner,label,credential FROM pending JOIN users ON owner=users.id
-                 WHERE code=?1 AND expires>?2 AND disabled=0",
-                params![id, now()],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )?;
-            if uid == u.id || !keys(&tx, &uid)?.is_empty() {
-                return Err(DENIED);
-            }
-            save_key(&tx, &uid, &label, &serde_json::from_str(&data)?)?;
-            tx.execute("DELETE FROM pending WHERE owner=?1", [uid])?;
-        }
-        "grant" | "disable" | "enable" | "reset" => {
-            if q.action == "grant" {
-                for (location, access) in &q.grants {
-                    let root = app.roots.get(location).ok_or(BAD)?;
-                    if access != "read" && (access != "write" || root.access() != "write") {
-                        return Err(DENIED);
-                    }
-                }
-                tx.execute(
-                    "UPDATE users SET grants=?1 WHERE id=?2",
-                    params![serde_json::to_string(&q.grants)?, id],
-                )?;
-                tx.execute(
-                    "DELETE FROM home_locations WHERE owner=?1 AND location NOT IN
-                    (SELECT key FROM json_each((SELECT grants FROM users WHERE id=?1)))",
-                    [&id],
-                )?;
-            } else if q.action == "reset" {
-                tx.execute("DELETE FROM keys WHERE owner=?1", [&id])?;
-            } else {
-                tx.execute(
-                    "UPDATE users SET disabled=?1 WHERE id=?2",
-                    params![q.action == "disable", id],
-                )?;
-            }
-            tx.execute("DELETE FROM sessions WHERE owner=?1", [&id])?;
-            tx.execute("DELETE FROM pending WHERE owner=?1", [&id])?;
-            tx.execute("UPDATE users SET epoch=epoch+1 WHERE id=?1", [&id])?;
-        }
-        _ => return Err(BAD),
-    }
-    tx.commit()?;
-    eprintln!("security admin={} action={}", u.id, q.action);
-    Ok(Json(json!({"ok":true})))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -694,6 +716,30 @@ mod tests {
         db.execute("UPDATE instance SET setup=NULL", []).unwrap();
         init(&mut db, "https://pantry.example").unwrap();
         assert!(issue(&db).is_err());
+    }
+    #[test]
+    fn upgrade_preserves_accounts_and_recovery_requires_one_active_admin() {
+        let mut db = db();
+        let origin = "https://pantry.example";
+        db.execute_batch(
+            "UPDATE instance SET setup=NULL;
+             CREATE TABLE pending(id TEXT);
+             INSERT INTO users(id,name,admin,grants) VALUES('u','alex',1,'{}'),('o','other',1,'{}');
+             INSERT INTO keys VALUES('a','u','key','{}',0);",
+        )
+        .unwrap();
+        init(&mut db, origin).unwrap();
+        assert!(!db.table_exists(None, "pending").unwrap());
+        assert_eq!(sole_admin(&db, origin, "alex").unwrap(), ("u".into(), 0));
+        assert!(sole_admin(&db, origin, "other").is_err());
+        assert!(issue(&db).is_err());
+        db.execute("INSERT INTO keys VALUES('b','o','key','{}',0)", [])
+            .unwrap();
+        assert!(sole_admin(&db, origin, "alex").is_err());
+        db.execute("UPDATE users SET disabled=1 WHERE id='u'", [])
+            .unwrap();
+        assert!(sole_admin(&db, origin, "alex").is_err());
+        assert_eq!(sole_admin(&db, origin, "other").unwrap(), ("o".into(), 0));
     }
     #[test]
     fn sessions_expire_and_elevation_is_single_use() {

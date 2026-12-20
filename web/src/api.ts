@@ -12,7 +12,6 @@ export function homeLocation(me: Me) {
 export type Me = {
   id: string;
   name: string;
-  admin: boolean;
   sid: string;
   locations: LocationInfo[];
   credentials: { id: string; label: string; created: number }[];
@@ -53,8 +52,8 @@ export async function api<T = unknown>(
   return res.json();
 }
 export async function ceremony(
-  kind: "setup" | "login" | "enroll" | "verify" | "add" | "recover",
-  name: string,
+  kind: "setup" | "login" | "verify" | "add",
+  name = "",
   label = "",
   key = "",
 ) {
@@ -65,7 +64,12 @@ export async function ceremony(
   const data = await api<{
     publicKey: PublicKeyCredentialCreationOptionsJSON &
       PublicKeyCredentialRequestOptionsJSON;
-  }>("auth/start", { kind, name, label, key });
+  }>("auth/start", {
+    kind,
+    name: name || undefined,
+    label: label || undefined,
+    key: key || undefined,
+  });
   const cred =
     kind === "login" || kind === "verify"
       ? await navigator.credentials.get({
@@ -80,7 +84,7 @@ export async function ceremony(
         });
   if (!(cred instanceof PublicKeyCredential))
     throw new Error("Passkey verification cancelled.");
-  return api<{ code?: string }>("auth/finish", cred.toJSON());
+  return api<void>("auth/finish", cred.toJSON());
 }
 export function describe(err: unknown) {
   return err instanceof DOMException && err.name === "NotAllowedError"

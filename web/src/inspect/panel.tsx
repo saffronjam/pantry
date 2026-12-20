@@ -1,5 +1,5 @@
 import { useDelayed } from "../loading";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ChevronDown,
@@ -326,16 +326,71 @@ function Table({
   );
 }
 
+export function InspectorBar<M extends string>({
+  name,
+  options,
+  mode,
+  onChange,
+  children,
+  wrap,
+  onWrap,
+}: {
+  name: string;
+  options: M[];
+  mode: M;
+  onChange: (mode: M) => void;
+  children?: ReactNode;
+  wrap?: boolean;
+  onWrap?: (wrap: boolean) => void;
+}) {
+  return (
+    <div className="inspect-bar">
+      <div className="modes" role="group" aria-label="Preview mode">
+        {options.map((m) => (
+          <button
+            type="button"
+            key={m}
+            aria-pressed={mode === m}
+            onClick={() => onChange(m)}
+          >
+            {m}
+          </button>
+        ))}
+      </div>
+      <span className="file-format">{ext(name).toUpperCase()}</span>
+      {children}
+      {onWrap && (
+        <button
+          type="button"
+          className="wrap-toggle"
+          aria-pressed={wrap}
+          onClick={() => onWrap(!wrap)}
+        >
+          Wrap lines
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function InspectorPanel({
   item,
   inspector,
+  onProtected,
+  revealed: raw,
 }: {
   item: Entry;
   inspector: Inspector;
+  onProtected?: () => void;
+  // The protected preview owns the toolbar and only mounts this reader on reveal.
+  revealed?: { wrap: boolean };
 }) {
+  const revealed = raw !== undefined;
   const modes = inspectors[inspector];
   const first =
-    inspector === "source" && !languages[ext(item.name)] ? "Text" : modes[0];
+    inspector === "source" && (revealed || !languages[ext(item.name)])
+      ? "Text"
+      : modes[0];
   const [requested, setView] = useState<View>({
     mode: first,
     frames: [{ steps: [] }],
@@ -351,13 +406,17 @@ export function InspectorPanel({
       file,
       name: item.name,
       inspector,
+      revealed,
       mode: requested.mode,
       page: requested.page,
       node: frame.node,
       cursor: frame.steps.at(-1),
     };
-  }, [file, item.name, inspector, requested]);
+  }, [file, item.name, inspector, requested, revealed]);
   const { reply, view, slow, pending } = usePage(request, requested);
+  useEffect(() => {
+    if (reply && "protected" in reply) onProtected?.();
+  }, [reply, onProtected]);
   const { mode, frames, page } = view;
   const frame = frames.at(-1)!;
   const cursor = frame.steps.at(-1);
@@ -442,42 +501,29 @@ export function InspectorPanel({
           Reading preview…
         </span>
       )}
-      <div className="inspect-bar">
-        <div className="modes">
-          {options.map((m) => (
-            <button
-              key={m}
-              aria-pressed={mode === m}
-              onClick={() => change({ mode: m, page: 0 })}
-            >
-              {m}
-            </button>
-          ))}
-        </div>
-        <span className="file-format">{ext(item.name).toUpperCase()}</span>
-        {structured ? (
-          <label className="filter-page">
-            <Search width={16} height={16} />
-            <input
-              aria-label="Filter page"
-              type="search"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="Filter page"
-            />
-          </label>
-        ) : (
-          mode !== "Hex" && (
-            <button
-              className="wrap-toggle"
-              aria-pressed={wrap}
-              onClick={() => setWrap(!wrap)}
-            >
-              Wrap lines
-            </button>
-          )
-        )}
-      </div>
+      {!revealed && (
+        <InspectorBar
+          name={item.name}
+          options={options}
+          mode={mode}
+          onChange={(mode) => change({ mode, page: 0 })}
+          wrap={wrap}
+          onWrap={structured || mode === "Hex" ? undefined : setWrap}
+        >
+          {structured && (
+            <label className="filter-page">
+              <Search width={16} height={16} />
+              <input
+                aria-label="Filter page"
+                type="search"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Filter page"
+              />
+            </label>
+          )}
+        </InspectorBar>
+      )}
       {structured && inspector !== "csv" && (
         <div className="tree-breadcrumb">
           <div>
@@ -516,7 +562,7 @@ export function InspectorPanel({
         <Table data={data} index={index} filter={search} />
       ) : data?.kind === "text" ? (
         <div className="code-frame">
-          <pre className={"syntax" + (wrap ? " wrap" : "")}>
+          <pre className={"syntax" + ((raw?.wrap ?? wrap) ? " wrap" : "")}>
             {data.html ? (
               <code dangerouslySetInnerHTML={{ __html: data.html }} />
             ) : (
