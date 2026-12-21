@@ -1,8 +1,17 @@
 import { Pencil, Trash, ChevronDown, Server, Lock } from "pixelarticons/react";
 import { useEffect, useState, type ReactNode } from "react";
-import { api, ceremony, describe, expired, homeLocation, type Me } from "./api";
+import {
+  api,
+  ceremony,
+  describe,
+  expired,
+  homeLocation,
+  passkeyDismissed,
+  signOut,
+  type Me,
+} from "./api";
 import { Choice, Modal, Popup, ThemeButton } from "./controls";
-import { Loading } from "./loading";
+import { Loading, useDelayed } from "./loading";
 import { NappingCat } from "./art";
 
 export function Gate({
@@ -12,14 +21,13 @@ export function Gate({
 }) {
   const [user, setUser] = useState<Me>();
   const [mode, setMode] = useState<"setup" | "login">("login");
-  const [legacy, setLegacy] = useState(false);
-  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
+  const slow = useDelayed(loading || undefined);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState("");
   const [key, setKey] = useState("");
   const [label, setLabel] = useState("");
-  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
   const [dark, setDark] = useState(
     document.documentElement.dataset.theme === "dark",
   );
@@ -27,18 +35,16 @@ export function Gate({
     try {
       setUser(await api<Me>("me"));
     } catch (err) {
-      setMessage(describe(err));
+      setError(describe(err));
     }
   }
   useEffect(() => {
     const clear = () => {
       setUser(undefined);
       setMode("login");
-      setMessage("Sign in to continue.");
+      setError("");
       setKey("");
       setName("");
-      setLegacy(false);
-      setFailed(false);
       setDark(document.documentElement.dataset.theme === "dark");
     };
     const channel = new BroadcastChannel("pantry-session");
@@ -50,7 +56,8 @@ export function Gate({
     const check = (e: PageTransitionEvent) => {
       if (e.persisted) {
         clear();
-        void refresh();
+        setLoading(true);
+        void refresh().finally(() => setLoading(false));
       }
     };
     addEventListener("pantry-expired", logout);
@@ -63,7 +70,7 @@ export function Gate({
           if (response.ok) setUser(await response.json());
         }
       })
-      .catch((e) => setMessage(describe(e)))
+      .catch((e) => setError(describe(e)))
       .finally(() => setLoading(false));
     return () => {
       removeEventListener("pantry-expired", logout);
@@ -92,6 +99,7 @@ export function Gate({
     };
   }, [user?.sid]);
   if (user) return children(user, refresh);
+  if (loading && !slow) return null;
   return (
     <main className="gate">
       <div className="gate-theme">
@@ -116,96 +124,83 @@ export function Gate({
             onSubmit={async (e) => {
               e.preventDefault();
               setBusy(true);
-              setMessage("");
+              setError("");
               try {
                 await ceremony(
-                  mode,
-                  mode === "setup" || legacy ? name : "",
-                  label,
-                  key,
+                  mode === "setup"
+                    ? { kind: "setup", name, label, key }
+                    : { kind: "login" },
                 );
                 setKey("");
                 setLabel("");
                 setName("");
-                setLegacy(false);
-                setFailed(false);
                 if (mode === "login") {
                   if (location.pathname === "/setup")
                     history.replaceState(null, "", "/");
                   await refresh();
                 } else {
-                  setMessage("Passkey registered. Sign in to open Pantry.");
                   setMode("login");
                   history.replaceState(null, "", "/");
                 }
               } catch (err) {
-                if (mode === "login") setFailed(true);
-                setMessage(describe(err));
+                if (mode === "setup" || !passkeyDismissed(err))
+                  setError(describe(err));
               } finally {
                 setBusy(false);
               }
             }}
           >
-            <h1>{mode === "setup" ? "Set up Pantry" : "Welcome back"}</h1>
             {mode === "setup" && (
-              <label>
-                First administrator enrollment key
-                <input
-                  type="password"
-                  autoComplete="one-time-code"
-                  required
-                  value={key}
-                  onChange={(e) => setKey(e.target.value)}
-                />
-              </label>
+              <>
+                <h1>Set up Pantry</h1>
+                <label>
+                  First administrator enrollment key
+                  <input
+                    type="password"
+                    autoComplete="one-time-code"
+                    required
+                    value={key}
+                    onChange={(e) => setKey(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Username
+                  <input
+                    autoComplete="username"
+                    required
+                    maxLength={64}
+                    pattern="[a-zA-Z0-9._\-]+"
+                    value={name}
+                    onChange={(e) => setName(e.target.value.trim())}
+                  />
+                </label>
+                <label>
+                  Passkey name
+                  <input
+                    placeholder="My phone"
+                    autoComplete="off"
+                    required
+                    maxLength={48}
+                    value={label}
+                    onChange={(e) => setLabel(e.target.value)}
+                  />
+                </label>
+                {error && <p role="alert">{error}</p>}
+              </>
             )}
-            {(mode === "setup" || legacy) && (
-              <label>
-                Username
-                <input
-                  autoComplete="username"
-                  required
-                  maxLength={64}
-                  pattern="[a-zA-Z0-9._\-]+"
-                  value={name}
-                  onChange={(e) => setName(e.target.value.trim())}
-                />
-              </label>
-            )}
-            {mode !== "login" && (
-              <label>
-                Passkey name
-                <input
-                  placeholder="My phone"
-                  autoComplete="off"
-                  required
-                  maxLength={48}
-                  value={label}
-                  onChange={(e) => setLabel(e.target.value)}
-                />
-              </label>
-            )}
-            {message && <p role="status">{message}</p>}
-            <button type="submit" className="primary" disabled={busy}>
-              {mode === "login" ? "Sign in with passkey" : "Create passkey"}
+            <button
+              type="submit"
+              className="primary"
+              disabled={busy}
+              aria-busy={busy}
+              aria-live="polite"
+            >
+              {mode === "setup"
+                ? "Create passkey"
+                : error
+                  ? "Sign-in failed. Try again"
+                  : "Sign in with passkey"}
             </button>
-            {busy && <Loading>Waiting for passkey…</Loading>}
-            {failed && mode === "login" && (
-              <button
-                type="button"
-                className="plain"
-                disabled={busy}
-                onClick={() => {
-                  setLegacy(!legacy);
-                  setMessage("");
-                  setName("");
-                }}
-              >
-                {legacy
-                  ? "Back to passkey sign-in"
-                  : "Use a username with an older key"}
-              </button>
-            )}
           </form>
         )}
         <div className="gate-cat">
@@ -233,7 +228,7 @@ export function Account({
     setBusy(true);
     setError("");
     try {
-      if (verify) await ceremony("verify");
+      if (verify) await ceremony({ kind: "verify" });
       await fn();
       refresh();
     } catch (err) {
@@ -325,7 +320,7 @@ export function Account({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void perform(() => ceremony("add", "", label));
+            void perform(() => ceremony({ kind: "add", label }));
             setLabel("");
           }}
         >
@@ -370,12 +365,7 @@ export function Account({
         </button>
         <button
           className="primary"
-          onClick={() =>
-            void perform(async () => {
-              await api("logout", {});
-              expired();
-            }, false)
-          }
+          onClick={() => void perform(signOut, false)}
         >
           Sign out
         </button>

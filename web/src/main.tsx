@@ -5,7 +5,7 @@ import type { DragEvent } from "react";
 import { currentRoute, routePath } from "./routes";
 import { useDelayed } from "./loading";
 import { Gate, Account, ConsoleRegistration } from "./account";
-import { api, ceremony, describe, homeLocation, type Me } from "./api";
+import { api, ceremony, describe, homeLocation, signOut, type Me } from "./api";
 import { useTransfers } from "./transfers";
 import { ChooseDestination, type Destination } from "./destination";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -98,6 +98,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
     () => document.documentElement.dataset.theme === "dark",
   );
   const [drawer, setDrawer] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [about, setAbout] = useState(false);
   const [quick, setQuick] = useState<boolean>(() => !!history.state?.quick);
   const [preview, setPreview] = useState<string>(
@@ -260,7 +261,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
     else showPreview(item.id);
   }
   async function mutate(action: string, path: string, dest = "") {
-    if (action === "delete") await ceremony("verify");
+    if (action === "delete") await ceremony({ kind: "verify" });
     const result = await api<{ id: string }>("files", { action, path, dest });
     reload();
     return result;
@@ -520,6 +521,20 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
       window.removeEventListener("keydown", keys);
     };
   });
+  // On reload, paint the sidebar and the first listing together.
+  if (destination && !showTransfers && !listing && !slow) return null;
+
+  async function logout() {
+    setSigningOut(true);
+    try {
+      await signOut();
+    } catch (err) {
+      setSigningOut(false);
+      setDrawer(false);
+      error(err);
+    }
+  }
+
   const sidebarProps = {
     go,
     where: searching ? "" : route,
@@ -534,6 +549,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
     },
     dark,
     theme: () => setDark(!dark),
+    onSignOut: signingOut ? undefined : logout,
     settings: () => {
       setAbout(true);
       setDrawer(false);
@@ -1178,6 +1194,11 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
     </div>
   );
 }
+// Decode the embedded fonts during the session check to avoid a fallback-font frame.
+void Promise.allSettled([
+  document.fonts.load("14px Geist"),
+  document.fonts.load("24px Pixelify"),
+]);
 createRoot(document.getElementById("root")!).render(
   location.pathname === "/setup" && location.hash.startsWith("#passkey=") ? (
     <ConsoleRegistration />

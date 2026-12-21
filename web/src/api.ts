@@ -21,6 +21,10 @@ export const base = "/api/v1/";
 export function expired() {
   window.dispatchEvent(new Event("pantry-expired"));
 }
+export async function signOut() {
+  await api("logout", {});
+  expired();
+}
 export async function request(url: string, init: RequestInit = {}) {
   const res = await fetch(base + url, {
     ...init,
@@ -51,12 +55,12 @@ export async function api<T = unknown>(
   });
   return res.json();
 }
-export async function ceremony(
-  kind: "setup" | "login" | "verify" | "add",
-  name = "",
-  label = "",
-  key = "",
-) {
+type PasskeyRequest =
+  | { kind: "login" | "verify" }
+  | { kind: "setup"; name: string; label: string; key: string }
+  | { kind: "add"; label: string };
+
+export async function ceremony(request: PasskeyRequest) {
   if (!window.PublicKeyCredential?.parseCreationOptionsFromJSON)
     throw new Error(
       "Open Pantry in a current browser with passkey support over HTTPS.",
@@ -64,14 +68,9 @@ export async function ceremony(
   const data = await api<{
     publicKey: PublicKeyCredentialCreationOptionsJSON &
       PublicKeyCredentialRequestOptionsJSON;
-  }>("auth/start", {
-    kind,
-    name: name || undefined,
-    label: label || undefined,
-    key: key || undefined,
-  });
+  }>("auth/start", request);
   const cred =
-    kind === "login" || kind === "verify"
+    request.kind === "login" || request.kind === "verify"
       ? await navigator.credentials.get({
           publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(
             data.publicKey,
@@ -83,11 +82,17 @@ export async function ceremony(
           ),
         });
   if (!(cred instanceof PublicKeyCredential))
-    throw new Error("Passkey verification cancelled.");
+    throw new DOMException("Passkey verification cancelled.", "AbortError");
   return api<void>("auth/finish", cred.toJSON());
 }
+export function passkeyDismissed(err: unknown) {
+  return (
+    err instanceof DOMException &&
+    (err.name === "NotAllowedError" || err.name === "AbortError")
+  );
+}
 export function describe(err: unknown) {
-  return err instanceof DOMException && err.name === "NotAllowedError"
+  return passkeyDismissed(err)
     ? "Passkey request cancelled or unavailable."
     : err instanceof Error
       ? err.message

@@ -13,9 +13,7 @@ The key expires after 15 minutes. A restart does not print another one. Before t
 
 ## Sign in
 
-Choose **Sign in with passkey**. If your device cannot find an older key, choose **Use a username with an older key** after the prompt closes. Enter the username and verify the passkey. You can then add a discoverable passkey in **Account settings**.
-
-Pantry supports existing accounts and their location permissions. Only initial setup can create an account. The invitation and user management interfaces have been removed. Upgrading discards pending enrollment and recovery requests.
+Choose **Sign in with passkey** and select your Pantry passkey on your device. If you cancel the prompt, choose the same button to try again. Only initial setup can create an account.
 
 Sessions expire after 24 hours of inactivity or seven days in total. Manage individual sessions and passkeys in **Account settings**.
 

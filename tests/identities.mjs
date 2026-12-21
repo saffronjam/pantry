@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
-export async function identityPreviews({ dir, p, click, btn, shot, call }) {
+export async function identityPreviews({
+  dir,
+  p,
+  click,
+  btn,
+  shot,
+  call,
+  setTheme,
+}) {
   const cwd = dir + "/media/Projects/Identities";
   mkdirSync(cwd);
   const run = (...args) => {
@@ -89,7 +97,7 @@ export async function identityPreviews({ dir, p, click, btn, shot, call }) {
   await click("Open Identities");
   await btn("Open service.crt").waitFor();
   const dark = (await p.locator("html").getAttribute("data-theme")) === "dark";
-  if (!dark) await click("Switch to dark mode");
+  if (!dark) await setTheme("dark");
   const container = p.locator(".identity-preview");
   const open = async (name) => {
     await click("Open " + name);
@@ -228,7 +236,7 @@ export async function identityPreviews({ dir, p, click, btn, shot, call }) {
   await open("service.key");
   assert.equal(await container.locator(".code-frame").count(), 0);
   await close();
-  if (!dark) await click("Switch to light mode");
+  if (!dark) await setTheme("light");
   p.off("request", onRequest);
   await p
     .locator(".sidebar")

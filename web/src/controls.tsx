@@ -28,6 +28,7 @@ import {
   Upload,
   Gear,
   Lock,
+  Logout,
   MinusBox,
   Moon,
   Pencil,
@@ -456,6 +457,7 @@ export function Sidebar({
   storageSummary,
   dark,
   theme,
+  onSignOut,
   close,
   settings,
 }: {
@@ -468,6 +470,7 @@ export function Sidebar({
   storageSummary: () => void;
   dark: boolean;
   theme: () => void;
+  onSignOut: (() => void) | undefined;
   close?: () => void;
   settings: () => void;
 }) {
@@ -583,7 +586,15 @@ export function Sidebar({
           <div className="leading-tight grow min-w-0">
             <div className="font-semibold truncate">{me.name}</div>
           </div>
-          <ThemeButton dark={dark} toggle={theme} />
+          <button
+            className="tool"
+            title="Sign out"
+            aria-label="Sign out"
+            disabled={!onSignOut}
+            onClick={onSignOut}
+          >
+            <Logout width={20} height={20} />
+          </button>
           <Popup
             button={
               <button className="tool" aria-label="Settings">

@@ -63,6 +63,8 @@ Pantry evicts the oldest entries when thumbnail data exceeds 128 MiB. An hourly 
 
 ## Recovery
 
+Pantry requires a discoverable passkey. The first upgrade to database version 2 ends existing sessions and keeps accounts, passkeys and permissions. If your device cannot find your Pantry passkey, try another enrolled device or use console recovery.
+
 Keep a second passkey on a separate device. If the sole active administrator loses all passkeys, use a trusted interactive console on the server.
 
 1. Run `pantry recover USER` with the running instance’s configuration. In Kubernetes, use `kubectl -n pantry exec -it deployment/pantry -c pantry -- pantry recover USER`.

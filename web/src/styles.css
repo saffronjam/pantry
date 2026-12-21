@@ -50,7 +50,6 @@
   --elevated: 0 10px 24px #251b1114,0 2px 3px #30241a16;
   --mono: ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace;
   color: var(--ink);
-  background: var(--canvas);
   font:
     14px/1.45 Geist,
     sans-serif;
@@ -119,6 +118,8 @@ input {
   height: 100dvh;
 }
 .app {
+  /* Paint the canvas with the listing, never as a standalone reload frame. */
+  background: var(--canvas);
   overflow: hidden;
 }
 .sidebar {
@@ -1675,8 +1676,7 @@ h1 {
   font-weight: 650;
   font-size: 16px;
 }
-.account-panel [role="alert"],
-.login-card [role="status"] {
+.account-panel [role="alert"] {
   background: var(--soft);
   border-radius: 6px;
   padding: 10px 14px;

@@ -112,6 +112,12 @@ for (const [i, name] of [
 const p = await device();
 const btn = (s, pg = p) => pg.getByRole("button", { name: s, exact: true });
 const click = (s, pg = p) => btn(s, pg).click();
+const setTheme = async (theme) => {
+  await click("Settings");
+  const name = theme === "dark" ? "Dark mode" : "Light mode";
+  await p.getByRole("menuitem", { name, exact: true }).click();
+  await p.locator(`html[data-theme="${theme}"]`).waitFor();
+};
 const shot = async (n) => {
   if (process.env.SHOTS)
     await p.screenshot({ path: process.env.SHOTS + "/" + n + ".png" });
@@ -166,6 +172,10 @@ try {
   await p.getByLabel("Passkey name").fill("Desktop");
   await click("Create passkey");
   await btn("Sign in with passkey").waitFor();
+  assert.equal(
+    (await p.locator(".login-card form").innerText()).trim(),
+    "Sign in with passkey",
+  );
   assert.equal((await call(p, "me")).status, 401);
   assert.equal(
     (
@@ -195,6 +205,18 @@ try {
   await p.reload();
   await btn("Sign in with passkey").waitFor();
   await shot("login");
+  for (const name of ["alex", "unknown", ""]) {
+    const attempt = await call(p, "auth/start", "POST", {
+      kind: "login",
+      name,
+    });
+    assert.equal(attempt.status, 400);
+    assert.equal(attempt.data.publicKey, undefined);
+  }
+  assert.equal(
+    (await call(p, "auth/start", "POST", { kind: "verify" })).status,
+    401,
+  );
   const login = await call(p, "auth/start", "POST", { kind: "login" });
   assert.equal(login.status, 200);
   assert.equal(login.data.publicKey.allowCredentials?.length ?? 0, 0);
@@ -218,6 +240,41 @@ try {
   }
   await checkHome(p.locator(".sidebar"), "files", "General");
   await p.goto(url + "/browse/files");
+  await p.getByText("This folder is empty").waitFor();
+  assert.equal(await btn("Sign out").locator("svg").count(), 1);
+  assert.equal(await p.locator(".sidebar .theme-toggle").count(), 0);
+  // Pause one step of startup so a single frame of partial UI is observable.
+  async function holdReload(endpoint, inspect) {
+    const path = "**/api/v1/" + endpoint;
+    const release = Promise.withResolvers();
+    await p.route(
+      path,
+      async (route) => {
+        await release.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const pending = p.waitForRequest(path);
+    await p.reload();
+    await pending;
+    try {
+      assert.equal(await p.locator(".gate, .app").count(), 0);
+      await inspect?.();
+    } finally {
+      release.resolve();
+    }
+  }
+  await holdReload("files?*", async () => {
+    await p.waitForTimeout(100);
+    assert.equal(await p.locator(".gate, .app").count(), 0);
+    assert.equal(
+      await p.evaluate(() => performance.getEntriesByType("paint").length),
+      0,
+    );
+    await p.getByText("Opening…", { exact: true }).waitFor();
+    assert.equal(await p.getByText("This folder is empty").count(), 0);
+  });
   await p.getByText("This folder is empty").waitFor();
   await checkHome(p.locator(".sidebar"), "files", "General");
   assert.equal(await myFiles.getAttribute("aria-current"), "page");
@@ -271,8 +328,19 @@ try {
   await click("Close");
   await btn("General").waitFor();
   await checkHome(p.locator(".sidebar"), "media", "Media");
-  await p.reload();
-  await btn("General").waitFor();
+  for (const endpoint of ["me", "files?*", "auth/status"]) {
+    await holdReload(endpoint, async () => {
+      if (endpoint !== "auth/status") return;
+      await p.waitForTimeout(180);
+      assert.equal(await p.locator(".gate").count(), 0);
+      await p.locator(".login-card").waitFor();
+      assert.equal(await p.locator(".gate form, .app").count(), 0);
+    });
+    await btn("General").waitFor();
+    assert.equal(await btn("Open Bakery.json").count(), 1);
+    assert.equal(await p.locator(".gate").count(), 0);
+  }
+  console.log("Fast and delayed session and folder checks on reload passed");
   await checkHome(p.locator(".sidebar"), "media", "Media");
   console.log(
     "My files configuration, account preference and sidebar drop targets passed",
@@ -333,7 +401,7 @@ try {
   await dragAcross(row.x + 180, 10, row.x + 200, top + 12);
   await pane.evaluate((el) => (el.scrollTop = 0));
   await click("Grid view");
-  await click("Switch to dark mode");
+  await setTheme("dark");
   await p.mouse.move(wide.x + 50, wide.y + 45);
   await p.mouse.down();
   await p.mouse.move(wide.x + 165, wide.y + 95, { steps: 5 });
@@ -412,7 +480,7 @@ try {
   console.log(
     "Destination picker, nested browse, new folder, copy as and self-move guard passed",
   );
-  await click("Switch to light mode");
+  await setTheme("light");
   await p.setViewportSize({ width: 1344, height: 824 });
   await click("List view");
   await p.route(
@@ -1155,7 +1223,7 @@ try {
   console.log(
     "Upload toast, pause, expandable batch and byte-weighted progress passed",
   );
-  await identityPreviews({ dir, p, click, btn, shot, call });
+  await identityPreviews({ dir, p, click, btn, shot, call, setTheme });
   await click("Settings");
   await p.getByRole("menuitem", { name: "Account settings" }).click();
   assert.equal(await btn("Rename passkey Desktop").locator("svg").count(), 1);
@@ -1193,7 +1261,21 @@ try {
   await p.setViewportSize({ width: 390, height: 840 });
   await click("Navigation");
   await checkHome(p.locator(".drawer .sidebar"), "media", "Media");
-  await p.locator(".drawer .theme-toggle").click();
+  await setTheme("dark");
+  await p.route(
+    "**/api/v1/logout",
+    async (route) => {
+      await Bun.sleep(350);
+      await route.fulfill({ status: 503, json: { error: "Sign out failed" } });
+    },
+    { times: 1 },
+  );
+  await click("Sign out");
+  assert(await btn("Sign out").isDisabled());
+  await p.getByRole("alert").getByText("Sign out failed").waitFor();
+  assert.equal((await call(p, "me")).status, 200);
+  await click("Navigation");
+  assert(await btn("Sign out").isEnabled());
   await p.keyboard.press("Escape");
   await click("Open Bakery.json");
   await p.waitForSelector(".tree-line");
@@ -1226,22 +1308,72 @@ try {
   console.log(
     "Console recovery, cancellation, single-use registration and session revocation passed",
   );
-  assert.equal((await call(replacement, "logout", "POST", {})).status, 200);
+  const verification = await call(replacement, "auth/start", "POST", {
+    kind: "verify",
+  });
+  assert.equal(verification.status, 200);
+  assert.equal(verification.data.publicKey.allowCredentials?.length ?? 0, 0);
+  const proof = await replacement.evaluate(async (options) => {
+    const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(options);
+    return (await navigator.credentials.get({ publicKey })).toJSON();
+  }, verification.data.publicKey);
+  await click("Sign out", replacement);
+  await btn("Sign in with passkey", replacement).waitFor();
+  assert.equal(
+    (await replacement.locator(".login-card form").innerText()).trim(),
+    "Sign in with passkey",
+  );
+  assert.equal(await replacement.locator(".app").count(), 0);
+  assert.equal(
+    (await call(replacement, "auth/finish", "POST", proof)).status,
+    401,
+  );
+  assert.equal((await call(replacement, "me")).status, 401);
+  console.log("Sidebar sign-out, mobile retry and session invalidation passed");
   await replacement.reload();
   await btn("Sign in with passkey", replacement).waitFor();
-  // Simulate cancellation of the account picker, then use real WebAuthn with an allow list.
+  // Keep the card stable while the browser owns the passkey prompt.
+  const loginCard = replacement.locator(".login-card");
+  const initialBounds = await loginCard.boundingBox();
+  const checkCard = async (label) => {
+    assert.equal((await loginCard.locator("form").innerText()).trim(), label);
+    assert.equal(await loginCard.locator("input").count(), 0);
+    assert.equal(await loginCard.locator("button").count(), 1);
+    assert.deepEqual(await loginCard.boundingBox(), initialBounds);
+  };
   await replacement.evaluate(() => {
     navigator.credentials.get = async () => {
       delete navigator.credentials.get;
+      await new Promise((resolve) => {
+        window.cancelPicker = resolve;
+      });
       throw new DOMException("Cancelled", "NotAllowedError");
     };
   });
   await click("Sign in with passkey", replacement);
-  await click("Use a username with an older key", replacement);
-  await replacement.getByLabel("Username").fill("alex");
+  await replacement.waitForFunction(() => !!window.cancelPicker);
+  await Bun.sleep(380);
+  assert(await btn("Sign in with passkey", replacement).isDisabled());
+  await checkCard("Sign in with passkey");
+  await replacement.evaluate(() => window.cancelPicker());
+  await loginCard.locator("button:enabled").waitFor();
+  await checkCard("Sign in with passkey");
+  await replacement.route(
+    "**/api/v1/auth/finish",
+    (route) =>
+      route.fulfill({ status: 401, json: { error: "Sign in with a passkey" } }),
+    { times: 1 },
+  );
   await click("Sign in with passkey", replacement);
+  await btn("Sign-in failed. Try again", replacement).waitFor();
+  await checkCard("Sign-in failed. Try again");
+  const retry = replacement.waitForRequest("**/api/v1/auth/start");
+  await click("Sign-in failed. Try again", replacement);
+  assert.deepEqual((await retry).postDataJSON(), { kind: "login" });
   await btn("Open Bakery.json", replacement).waitFor();
-  console.log("Username fallback after cancelling the passkey picker passed");
+  console.log(
+    "Stable sign-in card during passkey prompt, cancellation, failure and retry passed",
+  );
   assert.equal(
     db.run("UPDATE sessions SET touched=unixepoch()-86401").changes,
     1,
