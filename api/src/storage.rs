@@ -386,6 +386,13 @@ async fn usage(
     .await
     .map_err(|_| INTERNAL)?
 }
+fn type_label(row: &Value) -> &str {
+    match row["kind"].as_str().unwrap_or_default() {
+        "other" => "file",
+        kind => kind,
+    }
+}
+
 fn listing(app: &App, u: &User, q: List) -> Api {
     let marks: Marks = {
         let db = app.db();
@@ -399,6 +406,7 @@ fn listing(app: &App, u: &User, q: List) -> Api {
         let cmp = match q.sort {
             1 => a["name"].as_str().cmp(&b["name"].as_str()),
             2 => b["size"].as_u64().cmp(&a["size"].as_u64()),
+            3 => type_label(a).cmp(type_label(b)),
             _ => b["time"].as_i64().cmp(&a["time"].as_i64()),
         }
         .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()));

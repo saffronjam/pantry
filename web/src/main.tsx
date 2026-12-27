@@ -12,7 +12,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
+  ArrowDown,
   ArrowDownWideNarrow,
+  ArrowUp,
   ArrowUpNarrowWide,
   Bulletlist,
   Check,
@@ -29,6 +31,7 @@ import {
   Menu,
   Search,
   SlidersHorizontal,
+  SortVertical,
   Upload,
   WarningDiamond,
 } from "pixelarticons/react";
@@ -56,7 +59,37 @@ import {
 import { FolderArt, Starred } from "./art";
 import { FileIcon, Preview, Thumbnail } from "./preview";
 
-const sortLabels = ["Date modified", "Name", "Size"] as const;
+const sorts = {
+  time: {
+    id: 0,
+    label: "Date modified",
+    descending: true,
+    first: "Newest first",
+    reverse: "Oldest first",
+  },
+  name: {
+    id: 1,
+    label: "Name",
+    descending: false,
+    first: "A to Z",
+    reverse: "Z to A",
+  },
+  size: {
+    id: 2,
+    label: "Size",
+    descending: true,
+    first: "Largest first",
+    reverse: "Smallest first",
+  },
+  kind: {
+    id: 3,
+    label: "Type",
+    descending: false,
+    first: "A to Z",
+    reverse: "Z to A",
+  },
+};
+type Sort = (typeof sorts)[keyof typeof sorts];
 type Listing = {
   items: Entry[];
   total: number;
@@ -88,8 +121,9 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Kind | "all">("all");
-  const [sort, setSort] = useState(0);
+  const [sort, setSort] = useState<Sort>(sorts.time);
   const [reverse, setReverse] = useState(false);
+  const descending = sort.descending !== reverse;
   const [list, setList] = useState(
     () => localStorage.getItem("pantry.list") === "true",
   );
@@ -180,7 +214,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
       path: destination,
       q: query.trim(),
       filter,
-      sort: String(sort),
+      sort: String(sort.id),
       reverse: String(reverse),
       offset: String(page * 100),
     });
@@ -652,6 +686,32 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
       </article>
     );
   }
+  function sortHeader(column: Sort, className = "") {
+    const active = sort === column;
+    const Icon = active ? (descending ? ArrowDown : ArrowUp) : SortVertical;
+    return (
+      <button
+        className={"column-sort " + className}
+        aria-label={"Sort by " + column.label}
+        aria-pressed={active}
+        aria-description={
+          active
+            ? descending
+              ? "Sorted descending"
+              : "Sorted ascending"
+            : undefined
+        }
+        title={active && !reverse ? column.reverse : column.first}
+        onClick={() => {
+          setSort(column);
+          setReverse(active && !reverse);
+        }}
+      >
+        {column.label}
+        <Icon width={15} height={15} aria-hidden="true" />
+      </button>
+    );
+  }
   const tools = (
     <div className="switches flex items-center gap-2">
       {" "}
@@ -693,34 +753,34 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
             aria-label="Sort files"
             title="Sort files"
           >
-            {reverse ? (
+            {!descending ? (
               <ArrowUpNarrowWide width={17} height={17} />
             ) : (
               <ArrowDownWideNarrow width={17} height={17} />
             )}
-            <span>{sortLabels[sort]}</span>
+            <span>{sort.label}</span>
             <ChevronDown width={14} height={14} />
           </button>
         }
       >
-        {sortLabels.map((s, i) => (
+        {Object.values(sorts).map((column) => (
           <Choice
-            key={s}
-            checked={sort === i}
+            key={column.id}
+            checked={sort === column}
             onClick={() => {
-              setSort(i);
+              setSort(column);
               setReverse(false);
             }}
           >
-            {s}
+            {column.label}
           </Choice>
         ))}
         <Divider />
         <Choice onClick={() => setReverse(false)} checked={!reverse}>
-          {["Newest first", "A to Z", "Largest first"][sort]}
+          {sort.first}
         </Choice>
         <Choice onClick={() => setReverse(true)} checked={reverse}>
-          {["Oldest first", "Z to A", "Smallest first"][sort]}
+          {sort.reverse}
         </Choice>
       </Popup>
       <div className="views flex">
@@ -985,10 +1045,10 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
                                 }
                               />
                             </label>
-                            <span>Name</span>
-                            <span className="col-kind">Type</span>
-                            <span className="col-time">Date modified</span>
-                            <span className="col-size">Size</span>
+                            {sortHeader(sorts.name)}
+                            {sortHeader(sorts.kind, "col-kind")}
+                            {sortHeader(sorts.time, "col-time")}
+                            {sortHeader(sorts.size, "col-size")}
                           </div>
                           {[...folders, ...files].map(card)}
                         </section>

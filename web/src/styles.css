@@ -825,10 +825,36 @@ h1 {
   grid-template-columns: var(--check-width) var(--cols);
   background: var(--surface);
   border-radius: 7px;
-  line-height: 39px;
+  min-height: 39px;
   font-size: 12.5px;
   font-weight: 510;
   color: var(--secondary);
+}
+.column-sort {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline: -7px 9px;
+  padding-inline: 7px;
+  height: 31px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.column-sort:is(:hover, :focus-visible) {
+  color: var(--ink);
+  background: var(--hover);
+}
+.column-sort svg {
+  flex: none;
+}
+.column-sort[aria-pressed="true"] {
+  color: var(--ink);
+}
+.column-sort[aria-pressed="true"] svg {
+  color: var(--accent);
+}
+.column-sort[aria-pressed="false"]:not(:hover, :focus-visible) svg {
+  visibility: hidden;
 }
 .list .entry {
   position: relative;
@@ -1496,7 +1522,10 @@ h1 {
   }
   .list {
     --check-width: 36px;
-    --cols: minmax(0,1fr) 98px;
+    --cols: minmax(0,1fr) 106px;
+  }
+  .column-sort.col-time {
+    margin-right: -7px;
   }
   .col-size {
     display: none;

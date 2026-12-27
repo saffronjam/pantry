@@ -449,6 +449,56 @@ try {
   await selectPage.click();
   assert.deepEqual(await checkedRows(), []);
   assert.equal(await btn("Clear selection").count(), 0);
+  const firstFile = p.locator(".list .file-card").first();
+  const firstIs = (name) =>
+    firstFile
+      .getByRole("button", { name: "Open " + name, exact: true })
+      .waitFor();
+  const sizeHeader = btn("Sort by Size");
+  assert.equal(await sizeHeader.count(), 1);
+  await sizeHeader.hover();
+  assert(await sizeHeader.locator("svg").isVisible());
+  await sizeHeader.click();
+  await firstIs("huge.json");
+  assert.equal(await btn("Sort files").textContent(), "Size");
+  assert.equal(
+    await sizeHeader.getAttribute("aria-description"),
+    "Sorted descending",
+  );
+  await sizeHeader.press("Enter");
+  await firstIs("test.txt");
+  assert.equal(
+    await sizeHeader.getAttribute("aria-description"),
+    "Sorted ascending",
+  );
+  await click("Sort by Name");
+  await firstIs("Bakery.json");
+  await click("Sort by Type");
+  await firstIs("afterglow.mp3");
+  const fileKinds = await p
+    .locator(".list .file-card .col-kind")
+    .allTextContents();
+  assert.deepEqual(fileKinds, [...fileKinds].sort());
+  await click("Sort files");
+  await p.getByRole("menuitem", { name: "Z to A", exact: true }).click();
+  await firstIs("coast.mp4");
+  assert.equal(
+    await btn("Sort by Type").getAttribute("aria-description"),
+    "Sorted descending",
+  );
+  await click("Sort files");
+  await p.getByRole("menuitem", { name: "Date modified", exact: true }).click();
+  await p
+    .locator(".list .file-card")
+    .last()
+    .getByRole("button", { name: "Open orders.csv" })
+    .waitFor();
+  assert.equal(
+    await btn("Sort by Date modified").getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.deepEqual(await checkedRows(), []);
+  console.log("List header sorting and sort menu passed");
   const row = await rows.first().boundingBox();
   await dragAcross(
     p.viewportSize().width - 2,
