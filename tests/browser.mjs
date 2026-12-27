@@ -985,6 +985,9 @@ try {
   console.log(
     "Drop prompt, duplicate and concurrent uploads preserved all file contents",
   );
+  // Keep the two marquee targets adjacent even if uploads span several seconds.
+  for (const copy of ["invoice (copy).txt", "invoice (copy 2).txt"])
+    utimesSync(dir + "/media/Documents/" + copy, now - 60, now - 60);
   await p.locator('input[type="file"][multiple]').setInputFiles({
     name: "notes.txt",
     mimeType: "text/plain",
