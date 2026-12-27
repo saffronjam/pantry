@@ -103,6 +103,9 @@ input:focus-visible,
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
+[data-pointer-focus]:focus-visible {
+  outline: none;
+}
 svg {
   flex-shrink: 0;
 }
@@ -805,6 +808,9 @@ h1 {
   color: var(--num);
 }
 .list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  --check-width: 42px;
   --cols: minmax(0,1.7fr) minmax(100px,.7fr) minmax(132px,.7fr) 90px;
 }
 .list .columns,
@@ -816,8 +822,8 @@ h1 {
   text-align: left;
 }
 .list .columns {
+  grid-template-columns: var(--check-width) var(--cols);
   background: var(--surface);
-  padding-left: 12px;
   border-radius: 7px;
   line-height: 39px;
   font-size: 12.5px;
@@ -825,31 +831,70 @@ h1 {
   color: var(--secondary);
 }
 .list .entry {
-  min-height: 56px;
-  padding-left: 47px;
+  position: relative;
+  flex: 1;
+  min-height: 54px;
   font-size: 13px;
   color: var(--secondary);
   border-radius: 8px;
-  grid-template-columns:
-    minmax(0, calc((100% - 90px + 35px) * 0.54839 - 35px))
-    minmax(100px, 1fr) minmax(132px, 1fr) 90px;
 }
 .list .entry > .file-icon,
 .list .folder-art {
   position: absolute;
-  left: 13px;
+  left: 1px;
   top: 50%;
   transform: translateY(-50%);
 }
 .list .folder-art {
   width: 25px;
-  left: 11px;
+  left: -1px;
   filter: none;
 }
 .list article {
-  border-radius: 8px;
-  margin-top: 3px;
+  display: flex;
+  margin-block: 3px 4px;
+}
+.list article::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -4px;
   border-bottom: 1px solid var(--edge);
+  pointer-events: none;
+}
+.list-check {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  width: var(--check-width);
+  cursor: pointer;
+}
+.list-check input {
+  appearance: none;
+  cursor: inherit;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--secondary);
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+}
+.list-check:hover input {
+  border-color: var(--accent);
+}
+.list-check input:is(:checked, :indeterminate) {
+  background: var(--brand);
+  border-color: var(--accent);
+}
+.list-check input:is(:checked, :indeterminate)::before {
+  content: "";
+  width: 8px;
+  border-bottom: 2px solid var(--key-edge);
+}
+.list-check input:checked::before {
+  width: 9px;
+  height: 5px;
+  border-left: 2px solid var(--key-edge);
+  transform: translateY(-1px) rotate(-45deg);
 }
 .list .filename {
   color: var(--ink);
@@ -857,6 +902,7 @@ h1 {
   font-size: 14px;
 }
 .list .info {
+  padding-left: 35px;
   padding-right: 15px;
 }
 .list .sub {
@@ -1282,9 +1328,6 @@ h1 {
   .list {
     --cols: minmax(0,1.7fr) 132px 82px;
   }
-  .list .entry {
-    grid-template-columns: var(--cols);
-  }
   .col-kind {
     display: none;
   }
@@ -1452,6 +1495,7 @@ h1 {
     display: block;
   }
   .list {
+    --check-width: 36px;
     --cols: minmax(0,1fr) 98px;
   }
   .col-size {
@@ -1464,12 +1508,9 @@ h1 {
   .list .columns {
     padding-right: 30px;
   }
-  .list .entry > .file-icon,
-  .list .folder-art {
-    left: 6px;
-  }
-  .list .entry {
-    padding-left: 37px;
+  .list .info {
+    padding-left: 29px;
+    padding-right: 8px;
   }
 }
 @media (max-width: 535px) {
@@ -2369,6 +2410,9 @@ h1 {
 .drag-preview.list .entry {
   display: flex;
   padding-right: 8px;
+}
+.drag-preview.list {
+  padding-left: 10px;
 }
 .drag-preview.list .entry > [class^="col-"] {
   display: none;

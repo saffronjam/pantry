@@ -67,33 +67,27 @@ export function useSelection(
   const [box, setBox] = useState<Rectangle>();
   const [context, setContext] = useState<string>();
   const start = useRef<Origin>(undefined);
-  const anchor = useRef<string>(undefined);
   const selected = items.filter((item) => ids.includes(item.id));
   const clear = () => {
     setIds([]);
-    anchor.current = undefined;
     setContext(undefined);
   };
-  function select(e: MouseEvent, item: Entry) {
-    const pos = items.findIndex((i) => i.id === anchor.current);
-    const i = items.indexOf(item);
-    if (e.shiftKey && pos >= 0) {
-      setIds(
-        items.slice(Math.min(i, pos), Math.max(i, pos) + 1).map((f) => f.id),
-      );
-      return true;
+  function toggle(item: Entry, shift: boolean) {
+    const anchor = ids.at(-1);
+    const pos = shift ? items.findIndex((i) => i.id === anchor) : -1;
+    if (pos >= 0) {
+      const i = items.indexOf(item);
+      const range = items.slice(Math.min(i, pos), Math.max(i, pos) + 1);
+      // Keep the starting row last so repeated Shift-clicks resize the same range.
+      if (pos < i) range.reverse();
+      setIds(range.map((f) => f.id));
+      return;
     }
-    anchor.current = item.id;
-    if (e.ctrlKey || e.metaKey || e.shiftKey) {
-      setIds((prev) =>
-        prev.includes(item.id)
-          ? prev.filter((id) => id !== item.id)
-          : [...prev, item.id],
-      );
-      return true;
-    }
-    setIds([]);
-    return false;
+    setIds((prev) =>
+      prev.includes(item.id)
+        ? prev.filter((id) => id !== item.id)
+        : [...prev, item.id],
+    );
   }
   function contextMenu(e: MouseEvent) {
     const id = (e.target as HTMLElement).closest<HTMLElement>("[data-entry]")
@@ -168,7 +162,7 @@ export function useSelection(
   return {
     area,
     contextMenu,
-    select,
+    toggle,
     box,
     selected,
     context: items.find((i) => i.id === context),

@@ -386,6 +386,69 @@ try {
   await dragAcross(edge + 2, card.y + 10, card.x + 20, card.y + 30);
   await click("List view");
   const rows = p.locator(".list article");
+  const checks = rows.getByRole("checkbox");
+  const selectPage = p.getByRole("checkbox", {
+    name: "Select all on this page",
+  });
+  assert.equal(await checks.count(), await rows.count());
+  const checkedRows = () =>
+    rows
+      .locator("input")
+      .evaluateAll((inputs) =>
+        inputs.flatMap((input, i) => (input.checked ? [i] : [])),
+      );
+  await checks.nth(1).click();
+  const checkOutline = () =>
+    checks.nth(1).evaluate((el) => getComputedStyle(el).outlineStyle);
+  await p.keyboard.down("Shift");
+  assert.equal(await checkOutline(), "none");
+  await p.keyboard.up("Shift");
+  assert.deepEqual(await checkedRows(), [1]);
+  await p.keyboard.press("Tab");
+  await p.keyboard.press("Shift+Tab");
+  assert.notEqual(await checkOutline(), "none");
+  await checks.nth(1).click();
+  await checks.nth(5).click({ modifiers: ["Shift"] });
+  assert.deepEqual(await checkedRows(), [5]);
+  await checks.nth(1).click();
+  await checks.nth(1).click();
+  await checks.nth(7).click({ modifiers: ["Shift"] });
+  assert.deepEqual(await checkedRows(), [5, 6, 7]);
+  await click("Clear selection");
+  await checks.nth(2).click();
+  assert(await selectPage.evaluate((input) => input.indeterminate));
+  await checks.nth(5).click({ modifiers: ["Shift"] });
+  assert.deepEqual(await checkedRows(), [2, 3, 4, 5]);
+  await p.getByText("4 selected", { exact: true }).waitFor();
+  await click("Open alpine.jpg");
+  await btn("Close preview").waitFor();
+  assert.deepEqual(await checkedRows(), [2, 3, 4, 5]);
+  await click("Next file");
+  await click("Close preview");
+  await p.locator(".preview").waitFor({ state: "detached" });
+  assert.deepEqual(await checkedRows(), [2, 3, 4, 5]);
+  await click("Open Bakery.json");
+  await btn("Close preview").waitFor();
+  await p.goBack();
+  await p.locator(".preview").waitFor({ state: "detached" });
+  assert.deepEqual(await checkedRows(), [2, 3, 4, 5]);
+  await checks.nth(3).click({ modifiers: ["Shift"] });
+  assert.deepEqual(await checkedRows(), [2, 3]);
+  await click("Clear selection");
+  await checks.nth(4).click();
+  await checks.nth(1).click({ modifiers: ["Shift"] });
+  assert.deepEqual(await checkedRows(), [1, 2, 3, 4]);
+  await checks.nth(2).press("Space");
+  assert.deepEqual(await checkedRows(), [1, 3, 4]);
+  await p.keyboard.press("Delete");
+  await p.getByRole("dialog", { name: "Move 3 items to trash?" }).waitFor();
+  await click("Cancel");
+  await selectPage.click();
+  assert(await selectPage.isChecked());
+  assert.equal((await checkedRows()).length, await rows.count());
+  await selectPage.click();
+  assert.deepEqual(await checkedRows(), []);
+  assert.equal(await btn("Clear selection").count(), 0);
   const row = await rows.first().boundingBox();
   await dragAcross(
     p.viewportSize().width - 2,

@@ -486,7 +486,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
       if (
         !showTransfers &&
         !(e.target as HTMLElement).closest(
-          "input,textarea,select,[contenteditable]",
+          "input:not([type=checkbox]),textarea,select,[contenteditable]",
         )
       ) {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
@@ -557,6 +557,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   };
   function card(item: Entry) {
     const folder = item.kind === "folder";
+    const checked = selected.includes(item);
     const size = folder ? "Folder" : formatSize(item.size);
     const source = searching || ["starred", "trash", "recent"].includes(where);
     return (
@@ -564,17 +565,31 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
         className={folder ? "folder-card" : "file-card"}
         key={item.id}
         data-entry={item.id}
-        data-selected={selected.includes(item) || undefined}
+        data-selected={checked || undefined}
         data-folder={folder && !item.trash ? item.id : undefined}
         data-drop={(folder && item.id === dropTarget?.id) || undefined}
         data-dragging={dragging.some((f) => f.id === item.id) || undefined}
       >
+        {list && (
+          <label className="list-check">
+            <input
+              type="checkbox"
+              aria-label={"Select " + item.name}
+              checked={checked}
+              onChange={({ nativeEvent }) =>
+                selection.toggle(
+                  item,
+                  nativeEvent instanceof MouseEvent && nativeEvent.shiftKey,
+                )
+              }
+            />
+          </label>
+        )}
         <button
           className="entry"
           onDragStart={(e) => e.preventDefault()}
           onPointerDown={(e) => {
-            if (!item.trash)
-              begin(e, selected.includes(item) ? selected : [item]);
+            if (!item.trash) begin(e, checked ? selected : [item]);
           }}
           aria-keyshortcuts={folder ? undefined : "Space"}
           onKeyDown={(e) => {
@@ -584,7 +599,9 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
             }
           }}
           onClick={(e) => {
-            if (!selection.select(e, item)) open(item);
+            if (e.ctrlKey || e.metaKey || e.shiftKey)
+              selection.toggle(item, e.shiftKey);
+            else open(item);
           }}
           aria-label={"Open " + item.name}
         >
@@ -731,6 +748,17 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   return (
     <div
       className="app flex"
+      onFocusCapture={({ target }) => {
+        // Chrome switches to :focus-visible even on Shift alone before a range click.
+        target.toggleAttribute(
+          "data-pointer-focus",
+          !target.matches(":focus-visible"),
+        );
+      }}
+      onKeyDownCapture={({ key, target }) => {
+        if (key !== "Shift" && target instanceof HTMLElement)
+          target.removeAttribute("data-pointer-focus");
+      }}
       onDragOver={onDragOver}
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null))
@@ -939,6 +967,24 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
                       ) : list ? (
                         <section className="list">
                           <div className="columns">
+                            <label className="list-check">
+                              <input
+                                type="checkbox"
+                                aria-label="Select all on this page"
+                                checked={selected.length === items.length}
+                                ref={(input) => {
+                                  if (input)
+                                    input.indeterminate =
+                                      selected.length > 0 &&
+                                      selected.length < items.length;
+                                }}
+                                onChange={(e) =>
+                                  e.target.checked
+                                    ? selection.all()
+                                    : selection.clear()
+                                }
+                              />
+                            </label>
                             <span>Name</span>
                             <span className="col-kind">Type</span>
                             <span className="col-time">Date modified</span>
