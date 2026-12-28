@@ -89,8 +89,11 @@ export function prepare(item: Entry) {
   return item;
 }
 export function download(item: Entry) {
+  downloadFrom(item.src + "&download=1", item.name);
+}
+export function downloadFrom(url: string, name = "") {
   const link = document.createElement("a");
-  link.href = item.src + "&download=1";
-  link.download = item.name;
+  link.href = url;
+  link.download = name;
   link.click();
 }

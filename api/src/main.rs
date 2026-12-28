@@ -1,3 +1,4 @@
+mod archives;
 mod auth;
 mod certificates;
 mod storage;
@@ -129,6 +130,7 @@ struct Server {
     thumbs: Arc<tokio::sync::Semaphore>,
     cache: thumbnails::Cache,
     listings: Arc<tokio::sync::Semaphore>,
+    archives: archives::Archives,
 }
 impl Server {
     fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -271,10 +273,12 @@ async fn main() -> anyhow::Result<()> {
         roots,
         writes: tokio::sync::Mutex::new(()),
         listings: Arc::new(tokio::sync::Semaphore::new(2)),
+        archives: archives::Archives::new(),
         cache: thumbnails::Cache::open(config.database.with_file_name("previews-v1.sqlite"))?,
         thumbs: Arc::new(tokio::sync::Semaphore::new(2)),
     });
     let private = auth::private()
+        .merge(archives::routes())
         .merge(storage::routes())
         .merge(transfers::routes())
         .route_layer(middleware::from_fn_with_state(app.clone(), auth::guard));

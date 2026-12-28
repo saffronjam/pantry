@@ -5,7 +5,15 @@ import type { DragEvent } from "react";
 import { currentRoute, routePath } from "./routes";
 import { useDelayed } from "./loading";
 import { Gate, Account, ConsoleRegistration } from "./account";
-import { api, ceremony, describe, homeLocation, signOut, type Me } from "./api";
+import {
+  api,
+  base,
+  ceremony,
+  describe,
+  homeLocation,
+  signOut,
+  type Me,
+} from "./api";
 import { useTransfers } from "./transfers";
 import { ChooseDestination, type Destination } from "./destination";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -21,6 +29,7 @@ import {
   ChevronDown,
   ChevronRight,
   Close,
+  Download,
   FolderPlus,
   Copy,
   Folder,
@@ -38,6 +47,8 @@ import {
 import {
   prepare,
   date,
+  download,
+  downloadFrom,
   formatSize,
   kinds,
   sections,
@@ -115,6 +126,10 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   const [serial, update] = useState(0);
   const [pending, setPending] = useState<AbortController>();
   const slow = useDelayed(pending);
+  const [downloads] = useState(() => new AbortController());
+  useEffect(() => () => downloads.abort(), [downloads]);
+  const [preparing, setPreparing] = useState(0);
+  const slowZip = useDelayed(preparing ? true : undefined);
   const reload = () => update((s) => s + 1);
   const transfers = useTransfers(showTransfers, reload, (message, failed) =>
     setNotice({ message, failed }),
@@ -332,6 +347,26 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
     if (!readonly && files)
       void transfers.start(fileTree(Array.from(files)), destination);
   }
+  async function downloadItems(group: Entry[]) {
+    if (group.length === 1 && group[0].kind !== "folder")
+      return download(group[0]);
+    setPreparing((count) => count + 1);
+    try {
+      const { id } = await api<{ id: string }>(
+        "archives",
+        group.map(({ id, version }) => ({ path: id, version })),
+        downloads.signal,
+      );
+      if (!downloads.signal.aborted) {
+        const offset = -new Date().getTimezoneOffset();
+        downloadFrom(base + "archives/" + id + "?offset_minutes=" + offset);
+      }
+    } catch (e) {
+      if (!downloads.signal.aborted) error(e);
+    } finally {
+      setPreparing((count) => count - 1);
+    }
+  }
   async function batch(
     group: Entry[],
     action: "move" | "copy" | "trash" | "restore",
@@ -429,6 +464,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
         entry={item}
         context={context}
         open={() => open(item)}
+        download={() => void downloadItems([item])}
         patch={(change) => patch(item.id, change)}
         prompt={setPrompt}
         readOnly={!writable(item.parent)}
@@ -439,6 +475,13 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
               <div className="menu-caption">{selected.length} selected</div>
               {!item.trash && (
                 <>
+                  <Choice
+                    context={context}
+                    onClick={() => void downloadItems(selected)}
+                  >
+                    <Download />
+                    Download ZIP
+                  </Choice>
                   <Choice context={context} onClick={() => choose("copy")}>
                     <Copy />
                     Copy to…
@@ -1149,6 +1192,20 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
               {where !== "trash" && (
                 <button
                   className="tool"
+                  aria-label="Download selection"
+                  title={
+                    selected.length > 1 || selected[0].kind === "folder"
+                      ? "Download ZIP"
+                      : "Download"
+                  }
+                  onClick={() => void downloadItems(selected)}
+                >
+                  <Download />
+                </button>
+              )}
+              {where !== "trash" && (
+                <button
+                  className="tool"
                   aria-label="Copy selection"
                   onClick={() =>
                     setTarget({
@@ -1278,6 +1335,11 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
                   Undo
                 </button>
               )}
+            </div>
+          )}
+          {slowZip && (
+            <div className="toast" role="status">
+              Preparing ZIP…
             </div>
           )}
           {transfers.toast}

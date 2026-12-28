@@ -1,4 +1,5 @@
 import { checkShellUpdate } from "./upgrade.mjs";
+import { downloads } from "./downloads.mjs";
 import { identityPreviews } from "./identities.mjs";
 import {
   cleanup,
@@ -158,6 +159,7 @@ try {
   for (const path of [
     "files?path=media",
     "content?path=media/server.rs",
+    "archives/unknown",
     "transfers",
     "me",
     "inspect?path=media/alpine.jpg",
@@ -166,6 +168,7 @@ try {
   ])
     assert.equal((await call(p, path)).status, 401);
   assert.equal((await call(p, "admin")).status, 404);
+  assert.equal((await call(p, "archives", "POST", [])).status, 401);
   assert.equal((await p.request.get(url + "/enroll")).status(), 404);
   await p.getByLabel("First administrator enrollment key").fill(key);
   await p.getByLabel("Username").fill("alex");
@@ -309,7 +312,7 @@ try {
     readFileSync(dir + "/files/Bakery.json"),
     readFileSync(dir + "/media/Bakery.json"),
   );
-  await click("Backups");
+  await downloads({ p, btn, click, dir, call });
   await btn("Open test.txt").waitFor();
   await sidebarDrop("test.txt", "Media");
   await click("Media");
@@ -1164,6 +1167,8 @@ try {
   await btn("Open invoice.txt").waitFor();
   assert.equal(await p.getByText(/No automatic expiry/).count(), 0);
   await btn("Open invoice.txt").click({ button: "right" });
+  assert.equal(await menuItem("Download").count(), 0);
+  assert.equal(await btn("Download selection").count(), 0);
   await menuItem("Delete permanently").click();
   await p.getByText(/cannot be undone/).waitFor();
   await click("Cancel");
@@ -1373,6 +1378,14 @@ try {
     403,
   );
   assert.equal((await call(p, "content?path=backups/test.txt")).status, 403);
+  assert.equal(
+    (
+      await call(p, "archives", "POST", [
+        { path: "backups/test.txt", version: "stale" },
+      ])
+    ).status,
+    403,
+  );
   grants(owner.grants);
   await p.setViewportSize({ width: 390, height: 840 });
   await click("Navigation");

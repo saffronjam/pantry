@@ -44,22 +44,8 @@ struct Transfer {
 
 fn copy_path(dest: &str, n: usize) -> Result<String> {
     let (parent, name) = dest.rsplit_once('/').ok_or(BAD)?;
-    let suffix = if n == 1 {
-        " (copy)".into()
-    } else {
-        format!(" (copy {n})")
-    };
-    // Keep dotfiles intact and leave space for the suffix even at the path limits.
-    let limit = 255
-        .min(4096 - parent.len() - 1)
-        .checked_sub(suffix.len())
-        .ok_or(BAD)?;
-    let (stem, ext) = name
-        .rfind('.')
-        .filter(|&i| i > 0 && i < name.len() - 1 && name.len() - i < limit)
-        .map_or((name, ""), |i| name.split_at(i));
-    let stem = &stem[..stem.floor_char_boundary(limit - ext.len())];
-    Ok(format!("{parent}/{stem}{suffix}{ext}"))
+    let copy = storage::copy_name(name, n, 4096 - parent.len() - 1)?;
+    Ok(format!("{parent}/{copy}"))
 }
 
 fn find(db: &Connection, id: &str) -> Result<Transfer> {

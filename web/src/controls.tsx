@@ -38,7 +38,7 @@ import {
   Trash,
   Undo,
 } from "pixelarticons/react";
-import { download, formatSize, kinds, sections, type Entry } from "./files";
+import { formatSize, kinds, sections, type Entry } from "./files";
 
 export function Popup({
   button,
@@ -102,6 +102,7 @@ export function FileActions({
   transfer,
   readOnly,
   open,
+  download,
   prompt,
   patch,
 }: {
@@ -111,6 +112,7 @@ export function FileActions({
   transfer: (mode: "copy" | "move") => void;
   readOnly: boolean;
   open: () => void;
+  download: () => void;
   prompt: (state: PromptState) => void;
   patch: (v: Partial<Entry>) => void;
 }) {
@@ -120,19 +122,15 @@ export function FileActions({
   const actions = batch ?? (
     <>
       {!entry.trash && (
-        <Choice context={context} onClick={open}>
-          {folder ? <Folder /> : <Eye />}
-          {folder ? "Open folder" : "Preview"}
-        </Choice>
-      )}
-      {!folder && !entry.trash && (
-        <Choice context={context} onClick={() => download(entry)}>
-          <Download />
-          Download
-        </Choice>
-      )}
-      {!entry.trash && (
         <>
+          <Choice context={context} onClick={open}>
+            {folder ? <Folder /> : <Eye />}
+            {folder ? "Open folder" : "Preview"}
+          </Choice>
+          <Choice context={context} onClick={download}>
+            <Download />
+            {folder ? "Download ZIP" : "Download"}
+          </Choice>
           <Choice
             context={context}
             onClick={() => patch({ starred: !entry.starred })}

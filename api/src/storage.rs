@@ -133,6 +133,21 @@ fn valid(s: &str) -> bool {
         && !s.contains(['\\', '/'])
         && !s.chars().any(char::is_control)
 }
+pub fn copy_name(name: &str, n: usize, limit: usize) -> Result<String> {
+    let suffix = if n == 1 {
+        " (copy)".into()
+    } else {
+        format!(" (copy {n})")
+    };
+    // Keep dotfiles intact and leave space for the suffix even at the path limits.
+    let limit = limit.min(255).checked_sub(suffix.len()).ok_or(BAD)?;
+    let (stem, ext) = name
+        .rfind('.')
+        .filter(|&i| i > 0 && i < name.len() - 1 && name.len() - i < limit)
+        .map_or((name, ""), |i| name.split_at(i));
+    let stem = &stem[..stem.floor_char_boundary(limit - ext.len())];
+    Ok(format!("{stem}{suffix}{ext}"))
+}
 pub fn resolve<'a, 'b>(
     app: &'a App,
     u: &User,
@@ -267,7 +282,7 @@ struct List {
     filter: String,
     offset: usize,
 }
-fn kind(name: &str) -> &'static str {
+pub fn kind(name: &str) -> &'static str {
     match name
         .rsplit('.')
         .next()
@@ -606,20 +621,28 @@ struct Read {
     version: Option<String>,
     download: Option<u8>,
 }
+pub fn check_version(f: &File, expected: Option<&str>) -> Result<String> {
+    let tag = version(f)?;
+    if expected.is_some_and(|s| s != tag) {
+        return Err(Error(
+            StatusCode::PRECONDITION_FAILED,
+            "File changed. Refresh and retry.",
+        ));
+    }
+    Ok(tag)
+}
 fn read_file(app: &App, u: &User, q: &Read) -> Result<(File, String)> {
     let (r, p) = resolve(app, u, &q.path, false)?;
     let f = r.open(p)?;
     if !f.metadata()?.is_file() {
         return Err(BAD);
     }
-    let tag = version(&f)?;
-    if q.version.as_ref().is_some_and(|s| s != &tag) {
-        return Err(Error(
-            StatusCode::PRECONDITION_FAILED,
-            "File changed. Refresh and retry.",
-        ));
-    }
+    let tag = check_version(&f, q.version.as_deref())?;
     Ok((f, tag))
+}
+pub fn attachment(name: &str) -> String {
+    let enc: String = name.bytes().map(|b| format!("%{b:02X}")).collect();
+    format!("attachment; filename*=UTF-8''{enc}")
 }
 fn bytes(range: &str, size: u64) -> Option<(u64, u64)> {
     let (a, b) = range.strip_prefix("bytes=")?.split_once('-')?;
@@ -666,11 +689,7 @@ async fn content(
             },
         );
     if !inline {
-        let enc: String = name.bytes().map(|b| format!("%{b:02X}")).collect();
-        res = res.header(
-            "content-disposition",
-            format!("attachment; filename*=UTF-8''{enc}"),
-        );
+        res = res.header("content-disposition", attachment(name));
     }
     let mut len = size;
     if let Some(raw) = headers.get("range") {
