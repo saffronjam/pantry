@@ -198,6 +198,10 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   const files = items.filter((f) => f.kind !== "folder");
   const selection = useSelection([...folders, ...files], main);
   const { selected } = selection;
+  const singleFile =
+    selected.length === 1 && selected[0].kind !== "folder"
+      ? selected[0]
+      : undefined;
   const canEdit = selected.every((f) => writable(f.parent));
   const index = files.findIndex((f) => f.id === preview);
   const active = files[index];
@@ -347,9 +351,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
     if (!readonly && files)
       void transfers.start(fileTree(Array.from(files)), destination);
   }
-  async function downloadItems(group: Entry[]) {
-    if (group.length === 1 && group[0].kind !== "folder")
-      return download(group[0]);
+  async function downloadZip(group: Entry[]) {
     setPreparing((count) => count + 1);
     try {
       const { id } = await api<{ id: string }>(
@@ -464,7 +466,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
         entry={item}
         context={context}
         open={() => open(item)}
-        download={() => void downloadItems([item])}
+        downloadZip={() => void downloadZip([item])}
         patch={(change) => patch(item.id, change)}
         prompt={setPrompt}
         readOnly={!writable(item.parent)}
@@ -477,7 +479,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
                 <>
                   <Choice
                     context={context}
-                    onClick={() => void downloadItems(selected)}
+                    onClick={() => void downloadZip(selected)}
                   >
                     <Download />
                     Download ZIP
@@ -1193,12 +1195,12 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
                 <button
                   className="tool"
                   aria-label="Download selection"
-                  title={
-                    selected.length > 1 || selected[0].kind === "folder"
-                      ? "Download ZIP"
-                      : "Download"
+                  title={singleFile ? "Download" : "Download ZIP"}
+                  onClick={() =>
+                    singleFile
+                      ? download(singleFile)
+                      : void downloadZip(selected)
                   }
-                  onClick={() => void downloadItems(selected)}
                 >
                   <Download />
                 </button>

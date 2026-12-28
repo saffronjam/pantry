@@ -1168,6 +1168,7 @@ try {
   assert.equal(await p.getByText(/No automatic expiry/).count(), 0);
   await btn("Open invoice.txt").click({ button: "right" });
   assert.equal(await menuItem("Download").count(), 0);
+  assert.equal(await menuItem("Download ZIP").count(), 0);
   assert.equal(await btn("Download selection").count(), 0);
   await menuItem("Delete permanently").click();
   await p.getByText(/cannot be undone/).waitFor();

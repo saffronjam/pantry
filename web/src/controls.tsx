@@ -12,6 +12,7 @@ import {
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
+  Archive,
   ArrowDown,
   Bookmark,
   Check,
@@ -38,7 +39,7 @@ import {
   Trash,
   Undo,
 } from "pixelarticons/react";
-import { formatSize, kinds, sections, type Entry } from "./files";
+import { download, formatSize, kinds, sections, type Entry } from "./files";
 
 export function Popup({
   button,
@@ -102,7 +103,7 @@ export function FileActions({
   transfer,
   readOnly,
   open,
-  download,
+  downloadZip,
   prompt,
   patch,
 }: {
@@ -112,7 +113,7 @@ export function FileActions({
   transfer: (mode: "copy" | "move") => void;
   readOnly: boolean;
   open: () => void;
-  download: () => void;
+  downloadZip: () => void;
   prompt: (state: PromptState) => void;
   patch: (v: Partial<Entry>) => void;
 }) {
@@ -127,9 +128,15 @@ export function FileActions({
             {folder ? <Folder /> : <Eye />}
             {folder ? "Open folder" : "Preview"}
           </Choice>
-          <Choice context={context} onClick={download}>
-            <Download />
-            {folder ? "Download ZIP" : "Download"}
+          {!folder && (
+            <Choice context={context} onClick={() => download(entry)}>
+              <Download />
+              Download
+            </Choice>
+          )}
+          <Choice context={context} onClick={downloadZip}>
+            {folder ? <Download /> : <Archive />}
+            Download ZIP
           </Choice>
           <Choice
             context={context}
