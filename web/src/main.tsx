@@ -16,6 +16,7 @@ import {
 } from "./api";
 import { useTransfers } from "./transfers";
 import { ChooseDestination, type Destination } from "./destination";
+import { Permissions } from "./permissions";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -468,7 +469,10 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
         open={() => open(item)}
         downloadZip={() => void downloadZip([item])}
         patch={(change) => patch(item.id, change)}
-        prompt={setPrompt}
+        prompt={(state) => {
+          if (state.mode === "permissions") setNotice(undefined);
+          setPrompt(state);
+        }}
         readOnly={!writable(item.parent)}
         transfer={choose}
         batch={
@@ -1243,22 +1247,34 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
           <StorageSummary me={me} close={() => setStorageOpen(false)} />
         )}
       </div>
-      {prompt && (
-        <EntryPrompt
-          state={prompt}
+      {prompt?.mode === "permissions" ? (
+        <Permissions
+          item={prompt.item}
           close={() => setPrompt(undefined)}
-          accept={accept}
-          parent={label(prompt.item?.parent || destination)}
-          conflict={(name) =>
-            items.some(
-              (f) =>
-                f.name === name &&
-                !f.trash &&
-                f.id !== prompt.item?.id &&
-                f.parent === (prompt.item?.parent ?? destination),
-            )
-          }
+          refresh={reload}
+          saved={() => {
+            setPrompt(undefined);
+            setNotice({ message: "Permissions saved" });
+          }}
         />
+      ) : (
+        prompt && (
+          <EntryPrompt
+            state={prompt}
+            close={() => setPrompt(undefined)}
+            accept={accept}
+            parent={label(prompt.item?.parent || destination)}
+            conflict={(name) =>
+              items.some(
+                (f) =>
+                  f.name === name &&
+                  !f.trash &&
+                  f.id !== prompt.item?.id &&
+                  f.parent === (prompt.item?.parent ?? destination),
+              )
+            }
+          />
+        )
       )}
       {active && (
         <Preview

@@ -32,6 +32,16 @@ Folder URLs work with bookmarks, reload and browser history. Use **Ctrl K** to s
 - Drag a selection onto a folder or sidebar location to move it. Hold **Ctrl** or **Alt** to copy. Dragging between locations or from a read-only source always copies.
 - Expand the upload progress message to see individual files. Open **Transfers** to pause or resume an upload and track server copies. After reloading, choose **Resume** and pick the original file. A new drop always starts a separate upload.
 
+## Folder permissions
+
+Right-click a folder or open **…** and choose **Edit permissions**. The numbers next to Owner and Group are the server’s user and group IDs. **Folder details** and **File details** also show these IDs and the current mode.
+
+Use the checkboxes or enter a three-digit octal mode. An app that runs as a different user outside the folder’s group needs **Read** and **Enter** under **Others** to browse the folder. For example, changing `750` to `755` lets other local users browse without granting write access.
+
+By default, only the selected folder changes. **Include subfolders and files** copies the Group and Others settings to existing subfolders and their read and write settings to files. Files keep their execute bits. With `755`, a typical Pantry upload changes from `640` to `644`. Each item keeps its owner and group.
+
+Choose **Save permissions** and verify with your passkey. Pantry needs to own the folder and your account needs write access to the location. If an item blocks a recursive change, earlier changes can remain in effect. Check the affected items before retrying.
+
 ## Storage and Trash
 
 Click the sleeping cat or the storage meter to see used and free space for each location. Locations on the same filesystem can share these figures. Expand a location to see its three largest top-level files or folders by allocated space. Pantry checks metadata for up to 25,000 entries or three seconds and labels partial results.

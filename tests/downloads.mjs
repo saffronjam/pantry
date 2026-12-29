@@ -65,6 +65,8 @@ export async function downloads({ p, btn, click, dir, call }) {
     "info.txt",
   ];
   await click("Actions for " + folder);
+  await menu("Download ZIP").waitFor();
+  assert.equal(await menu("Edit permissions").count(), 0);
   const zipMenu = () => menu("Download ZIP").click();
   const singleFolder = await unpack(zipMenu, "folder", folder + ".zip");
   const contents = (path) => readdirSync(path, { recursive: true }).sort();

@@ -1,3 +1,4 @@
+import { permissions } from "./permissions.mjs";
 import { checkShellUpdate } from "./upgrade.mjs";
 import { downloads } from "./downloads.mjs";
 import { identityPreviews } from "./identities.mjs";
@@ -169,6 +170,7 @@ try {
     assert.equal((await call(p, path)).status, 401);
   assert.equal((await call(p, "admin")).status, 404);
   assert.equal((await call(p, "archives", "POST", [])).status, 401);
+  assert.equal((await call(p, "permissions", "POST", {})).status, 401);
   assert.equal((await p.request.get(url + "/enroll")).status(), 404);
   await p.getByLabel("First administrator enrollment key").fill(key);
   await p.getByLabel("Username").fill("alex");
@@ -964,6 +966,7 @@ try {
   if (await btn("Clear selection").count()) await click("Clear selection");
   await click("Actions for Bakery.json");
   await menuItem("Rename").waitFor();
+  assert.equal(await menuItem("Edit permissions").count(), 0);
   assert.deepEqual(
     await p.getByRole("menuitem").allTextContents(),
     contextList,
@@ -1016,6 +1019,7 @@ try {
   );
   assert(existsSync(dir + "/media/Documents/On disk/Nested/Empty"));
   console.log("Desktop folder tree and mixed file drop passed");
+  await permissions({ p, btn, click, dir, call, shot });
   writeFileSync(dir + "/invoice.txt", "second");
   await dropFiles([dir + "/invoice.txt"]);
   await btn("Open invoice (copy).txt").waitFor();
@@ -1368,6 +1372,16 @@ try {
   ])
     assert.equal((await call(p, path)).status, 403);
   grants(JSON.stringify({ media: "read" }));
+  assert.equal(
+    (
+      await call(p, "permissions", "POST", {
+        path: "media/Documents",
+        version: "stale",
+        mode: 0o755,
+      })
+    ).status,
+    403,
+  );
   assert.equal((await call(p, "me")).data.locations[0].id, "media");
   assert.equal(
     (await call(p, "account", "POST", { action: "home", id: "files" })).status,

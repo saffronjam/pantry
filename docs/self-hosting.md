@@ -33,6 +33,12 @@ Adding a mount after setup leaves existing permissions unchanged. For an existin
 
 Pantry opens entries relative to the configured directory handles. It rejects symlinks, nested mounts, multiply linked files and special files. It reserves `.pantry` in each writable location for staging and trash. Other services with the same filesystem privileges can still see that directory. Treat them as trusted writers.
 
+## Sharing files with other services
+
+Pantry requests mode `750` for new folders and `640` for new files. The process umask or filesystem ACLs can restrict these modes further. The server process owns new items, even when the parent has another owner. A setgid directory can pass on its group. Uploads and copies start in the private staging directory and retain their permissions when moved into place.
+
+For a service that needs ongoing read access, consider giving it the Pantry group on a read-only mount of the shared location. Check the service’s numeric user and group IDs and access to each directory in the path. For individual trees, use [Edit permissions](getting-started.md#folder-permissions). Changes affect existing items only and leave Pantry account grants unchanged.
+
 ## Run a container
 
 Build with `just image`. Save the example as `pantry.toml`, adjust the origin, and prepare the local directories. The example uses rootless Podman with UID and GID 1000 inside the container.

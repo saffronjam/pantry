@@ -10,6 +10,10 @@ export type Entry = {
   color?: string;
   src?: string;
   version: string;
+  mode: number;
+  uid: number;
+  gid: number;
+  owned: boolean;
   starred?: boolean;
   pinned?: boolean;
   trash?: boolean;

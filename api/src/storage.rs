@@ -6,9 +6,12 @@ use std::{fs::File, os::unix::fs::MetadataExt};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 
+mod permissions;
+
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/files", get(list).post(mutate))
+        .route("/permissions", post(permissions::change))
         .route("/usage", get(usage))
         .route("/content", get(content))
         .route("/thumbnail", get(thumbnail))
@@ -172,23 +175,25 @@ fn split(path: &str) -> Result<(&str, &str)> {
     Ok(path.rsplit_once('/').unwrap_or(("", path)))
 }
 pub fn version(f: &File) -> Result<String> {
-    let m = f.metadata()?;
-    Ok(hash(&format!(
+    Ok(metadata_version(&f.metadata()?))
+}
+fn metadata_version(m: &std::fs::Metadata) -> String {
+    hash(&format!(
         "{}:{}:{}:{}:{}",
         m.dev(),
         m.ino(),
         m.size(),
         m.ctime(),
         m.ctime_nsec()
-    )))
+    ))
 }
 impl Root {
     pub fn access(&self) -> &'static str {
         if self.write { "write" } else { "read" }
     }
-    fn open_flags(&self, path: &str, flags: O, mode: Mode) -> Result<File> {
+    fn open_at(dir: &File, path: &str, flags: O, mode: Mode) -> Result<File> {
         let f: File = fs::openat2(
-            &self.dir,
+            dir,
             if path.is_empty() { "." } else { path },
             flags | O::CLOEXEC | O::NONBLOCK | O::NOCTTY,
             mode,
@@ -202,17 +207,18 @@ impl Root {
         Ok(f)
     }
     pub fn open(&self, path: &str) -> Result<File> {
-        self.open_flags(path, O::RDONLY, Mode::empty())
+        Self::open_at(&self.dir, path, O::RDONLY, Mode::empty())
     }
     pub fn create(&self, path: &str) -> Result<File> {
-        self.open_flags(
+        Self::open_at(
+            &self.dir,
             path,
             O::CREATE | O::EXCL | O::WRONLY,
             Mode::from_raw_mode(0o640),
         )
     }
     pub fn writer(&self, path: &str) -> Result<File> {
-        self.open_flags(path, O::WRONLY, Mode::empty())
+        Self::open_at(&self.dir, path, O::WRONLY, Mode::empty())
     }
     pub fn mkdir(&self, path: &str) -> Result<()> {
         let (dir, name) = split(path)?;
@@ -311,9 +317,13 @@ fn entry(file: &File, path: &str, marks: &Marks) -> Result<Value> {
     let kind = if m.is_dir() { "folder" } else { kind(name) };
     let color = ["amber", "green", "purple", "coral", "blue"]
         [name.bytes().fold(0usize, |x, b| x + b as usize) % 5];
-    Ok(
-        json!({"id":path,"name":name,"parent":parent,"size":m.len(),"kind":kind,"time":m.mtime()*1000,"version":version(file)?,"starred":starred,"pinned":pinned,"color":color}),
-    )
+    Ok(json!({
+        "id":path, "name":name, "parent":parent, "size":m.len(), "kind":kind,
+        "time":m.mtime()*1000, "version":metadata_version(&m),
+        "starred":starred, "pinned":pinned, "color":color,
+        "uid":m.uid(), "gid":m.gid(), "mode":m.mode() & 0o7777,
+        "owned":m.uid() == rustix::process::geteuid().as_raw(),
+    }))
 }
 async fn list(State(app): State<App>, Extension(u): Extension<User>, Query(q): Query<List>) -> Api {
     let permit = app

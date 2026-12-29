@@ -92,6 +92,7 @@ export function Choice({
 export const Divider = Menu.Separator;
 export type PromptState =
   | { mode: "new" | "rename" | "info" | "delete"; item?: Entry }
+  | { mode: "permissions"; item: Entry }
   | { mode: "trash"; items: Entry[]; item?: never };
 function detailsLabel(item?: Entry) {
   return item?.kind === "folder" ? "Folder details" : "File details";
@@ -170,6 +171,15 @@ export function FileActions({
               Rename
             </Choice>
           )}
+          {folder && !readOnly && (
+            <Choice
+              context={context}
+              onClick={() => prompt({ mode: "permissions", item: entry })}
+            >
+              <Lock />
+              Edit permissions
+            </Choice>
+          )}
         </>
       )}
       <Choice context={context} onClick={modal("info")}>
@@ -225,17 +235,19 @@ export function FileActions({
 export function Modal({
   title,
   close,
+  busy = false,
   children,
 }: {
   title: string;
   close: () => void;
+  busy?: boolean;
   children: ReactNode;
 }) {
   return (
     <Dialog.Root
       open
       onOpenChange={(v) => {
-        if (!v) close();
+        if (!v && !busy) close();
       }}
     >
       <Dialog.Portal>
@@ -246,7 +258,7 @@ export function Modal({
           onOpenAutoFocus={(event) => {
             const field = (
               event.target as HTMLElement
-            ).querySelector<HTMLElement>("input, [data-initial-focus]");
+            ).querySelector<HTMLElement>("input:enabled, [data-initial-focus]");
             if (field) {
               event.preventDefault();
               field.focus();
@@ -259,7 +271,7 @@ export function Modal({
               {title}
             </Dialog.Title>
             <Dialog.Close asChild>
-              <button className="tool" aria-label="Close">
+              <button className="tool" aria-label="Close" disabled={busy}>
                 <Close width={20} height={20} />
               </button>
             </Dialog.Close>
@@ -342,7 +354,7 @@ export function EntryPrompt({
   conflict,
   parent,
 }: {
-  state: PromptState;
+  state: Exclude<PromptState, { mode: "permissions" }>;
   close: () => void;
   accept: (name: string) => void;
   conflict: (s: string) => boolean;
@@ -385,6 +397,9 @@ export function EntryPrompt({
             Location: parent,
             Modified: new Date(item.time).toLocaleString(),
             ...(item.kind !== "folder" ? { Size: formatSize(item.size) } : {}),
+            "Owner ID": item.uid,
+            "Group ID": item.gid,
+            Permissions: item.mode.toString(8).padStart(3, "0"),
           }).map(([key, v]) => (
             <div key={key} className="flex items-start gap-4 py-2">
               <dt className="muted min-w-20">{key}</dt>
