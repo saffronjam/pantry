@@ -30,7 +30,14 @@ Folder URLs work with bookmarks, reload and browser history. Use **Ctrl K** to s
 - Choose **Copy to…** or **Move to…**, open a destination folder and select **Copy here** or **Move here**. Use the folder-plus button to create a folder there. For one item, the pencil lets you change its name.
 - Drop files or folders from your computer onto a writable folder or sidebar location. Folder drops preserve the hierarchy, including empty folders when supported by the browser. Duplicate uploads keep both files as `photo.jpg`, `photo (copy).jpg`, `photo (copy 2).jpg` and so on.
 - Drag a selection onto a folder or sidebar location to move it. Hold **Ctrl** or **Alt** to copy. Dragging between locations or from a read-only source always copies.
-- Expand the upload progress message to see individual files. Open **Transfers** to pause or resume an upload and track server copies. After reloading, choose **Resume** and pick the original file. A new drop always starts a separate upload.
+
+## Transfers
+
+Open **Transfers** to see active files first, followed by pending files and any paused or failed transfers. Collapse a section to reach the completed history at the bottom. Each page holds up to 200 completed transfers.
+
+You can cancel a pending file or pause an active upload. Keep the tab open for files waiting to start. After a reload, drop those files again. For a partially uploaded file, choose **Resume** and pick the original file. A new drop always starts a separate upload.
+
+Admins can choose **Settings → Server settings → Concurrent uploads**. The server allows three simultaneous uploads by default. Choose a limit from one to six for everyone. Lowering the limit leaves uploads in progress intact.
 
 ## Folder permissions
 

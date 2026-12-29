@@ -7,10 +7,23 @@ import {
   Close,
   ChevronUp,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
 } from "pixelarticons/react";
 import { Loading, useDelayed } from "./loading";
+import { useUploadLimit } from "./server-settings";
+import { UploadQueue } from "./upload-queue";
 import type { UploadTree } from "./selection";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { api, request, expired, base, describe } from "./api";
 import { formatSize } from "./files";
 type Job = {
@@ -21,6 +34,12 @@ type Job = {
   size: number;
   status: string;
   version: string;
+};
+type TransferPage = {
+  jobs: Job[];
+  completed: number;
+  page: number;
+  pages: number;
 };
 
 // Fetch only reports completed chunks. Show actual browser upload events between acknowledgements.
@@ -62,11 +81,230 @@ const copying = (j: Job) => j.status === "running" || j.status === "queued";
 type UploadItem = {
   key: string;
   name: string;
+  dest: string;
   size: number;
   bytes: number;
-  id?: string;
+  started: boolean;
+  job?: Job;
   done?: boolean;
 };
+
+function TransferGroup({
+  title,
+  count,
+  pager,
+  children,
+}: {
+  title: string;
+  count: number;
+  pager?: ReactNode;
+  children: () => ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const Chevron = expanded ? ChevronDown : ChevronRight;
+  return (
+    <tbody aria-label={title}>
+      <tr className="transfer-heading">
+        <th colSpan={4} scope="rowgroup">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              <Chevron width={17} height={17} />
+              {title}
+              <span className="count">{count}</span>
+            </button>
+            {expanded && pager}
+          </div>
+        </th>
+      </tr>
+      {expanded && children()}
+    </tbody>
+  );
+}
+
+function Destination({ dest, copy }: { dest: string; copy?: boolean }) {
+  const Icon = copy ? Copy : Upload;
+  const name = dest.split("/").at(-1)!;
+  return (
+    <td>
+      <div className="flex items-center gap-3">
+        <Icon className="shrink-0" width={20} height={20} />
+        <div className="min-w-0">
+          <strong className="block truncate" title={name}>
+            {name}
+          </strong>
+          <small className="block truncate" title={dest}>
+            {dest.slice(0, -name.length)}
+          </small>
+        </div>
+      </div>
+    </td>
+  );
+}
+
+// Keep hundreds of waiting rows out of the render work for each XHR event.
+const WaitingUpload = memo(function WaitingUpload({
+  item,
+  cancel,
+}: {
+  item: UploadItem;
+  cancel: (key: string) => void;
+}) {
+  const status = item.started ? "Starting" : "Pending";
+  return (
+    <tr data-state={status}>
+      <Destination dest={item.dest} />
+      <td>
+        <span className="job-state">
+          <Clock width={15} height={15} />
+          {status}
+        </span>
+      </td>
+      <td>
+        <small>{formatSize(item.size)}</small>
+      </td>
+      <td>
+        <div className="job-actions">
+          {!item.started && (
+            <button
+              type="button"
+              className="tool"
+              title="Cancel"
+              aria-label={"Cancel " + item.name}
+              onClick={() => cancel(item.key)}
+            >
+              <Close />
+            </button>
+          )}
+        </div>
+      </td>
+    </tr>
+  );
+});
+
+// Only active files need to redraw between server snapshots.
+const JobRow = memo(function JobRow({
+  job: j,
+  active,
+  upload,
+  dismiss,
+}: {
+  job: Job;
+  active: boolean;
+  upload?: { original?: File; pause: () => void; resume: (file: File) => void };
+  dismiss: (job: Job) => void;
+}) {
+  const done = j.status === "done",
+    sending = active && j.status === "upload",
+    failed = j.status === "failed";
+  const offset = j.offset;
+  const percent = j.size || done ? progress(offset, j.size, done) : undefined;
+  const name = j.dest.split("/").at(-1)!;
+
+  const status = done
+    ? "Completed"
+    : failed
+      ? "Failed"
+      : sending
+        ? "Uploading"
+        : j.status === "running"
+          ? "Copying"
+          : j.status === "queued"
+            ? "Pending"
+            : "Paused";
+
+  return (
+    <tr data-state={status}>
+      <Destination dest={j.dest} copy={!!j.source} />
+      <td>
+        <span className="job-state">
+          {done && <Check width={15} height={15} />}
+          {status}
+        </span>
+      </td>
+      <td>
+        <div className="progress-caption">
+          <small>
+            {formatSize(offset)}
+            {j.size > 0 && " / " + formatSize(j.size)}
+          </small>
+          <b>{percent !== undefined && percent + "%"}</b>
+        </div>
+        <div
+          className="bar"
+          role="progressbar"
+          data-indeterminate={(percent === undefined && active) || undefined}
+          aria-label={name}
+          aria-valuenow={percent}
+        >
+          <span
+            style={{
+              transform:
+                "scaleX(" +
+                (done
+                  ? 1
+                  : j.size
+                    ? Math.min(0.995, offset / j.size)
+                    : active
+                      ? 0.32
+                      : 0) +
+                ")",
+            }}
+          />
+        </div>
+      </td>
+      <td>
+        <div className="job-actions">
+          {upload &&
+            (sending ? (
+              <button
+                className="tool"
+                aria-label={"Pause " + name}
+                title="Pause"
+                onClick={upload.pause}
+              >
+                <Pause />
+              </button>
+            ) : upload.original ? (
+              <button
+                className="tool"
+                aria-label={"Resume " + name}
+                title="Resume"
+                onClick={() => upload.resume(upload.original!)}
+              >
+                <Play />
+              </button>
+            ) : (
+              <label className="tool" title="Resume with original file">
+                <Play />
+                <input
+                  type="file"
+                  className="sr-only"
+                  aria-label={"Resume " + name + " with original file"}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) upload.resume(f);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            ))}
+          <button
+            className="tool"
+            title={done || failed ? "Dismiss" : "Cancel"}
+            aria-label={(done || failed ? "Dismiss " : "Cancel ") + name}
+            onClick={() => void dismiss(j)}
+          >
+            <Close />
+          </button>
+        </div>
+      </td>
+    </tr>
+  );
+});
 
 function Ring({
   name,
@@ -144,7 +382,7 @@ function UploadToast({ items }: { items: UploadItem[] }) {
                   {item.name}
                 </bdi>
                 <small>
-                  {item.done ? "Done" : item.id ? value + "%" : "Queued"}
+                  {item.done ? "Done" : item.started ? value + "%" : "Queued"}
                 </small>
               </li>
             );
@@ -179,35 +417,70 @@ function UploadToast({ items }: { items: UploadItem[] }) {
 
 export function useTransfers(
   show: boolean,
+  initialLimit: number,
+  settingsOpen: boolean,
   reload: () => void,
   notify: (message: string, failed?: boolean) => void,
 ) {
-  const [jobs, setJobs] = useState<Job[]>();
+  const [listing, setListing] = useState<TransferPage>();
+  const jobs = listing?.jobs;
+  const requestedPage = useRef(0);
+  const [changingPage, setChangingPage] = useState(false);
   const [queue, setQueue] = useState<UploadItem[]>([]);
-  const sent = new Map(
-    queue
-      .filter((item) => item.id && !item.done)
-      .map((item) => [item.id, item.bytes]),
+  const { limit, changeLimit } = useUploadLimit(
+    initialLimit,
+    settingsOpen,
+    queue.some((item) => !item.started),
+  );
+  const [scheduler] = useState(() => new UploadQueue(initialLimit));
+  useEffect(() => scheduler.setLimit(limit), [scheduler, limit]);
+  const cancelPending = useCallback(
+    (key: string) => {
+      // The sender may already have taken the file since this row was drawn.
+      if (!scheduler.cancel(key)) return;
+      setQueue((prev) => {
+        const next = prev.filter((item) => item.key !== key);
+        return next.some((item) => !item.done) ? next : [];
+      });
+    },
+    [scheduler],
   );
   const controllers = useRef(new Map<string, AbortController>());
   const originals = useRef(new Map<string, File>());
   const sequence = useRef(0);
   const [session] = useState(() => new AbortController());
   const [problem, setProblem] = useState("");
-  const fail = (e: unknown) => {
-    if (e instanceof DOMException && e.name === "AbortError") return;
-    setProblem(describe(e));
-    notify(describe(e), true);
-  };
-  const update = async () => {
+  const fail = useCallback(
+    (e: unknown) => {
+      if (e instanceof DOMException && e.name === "AbortError") return;
+      setProblem(describe(e));
+      notify(describe(e), true);
+    },
+    [notify],
+  );
+  const update = useCallback(async () => {
     const serial = ++sequence.current;
-    const data = await api<Job[]>("transfers", undefined, session.signal);
-    if (serial === sequence.current) {
-      setJobs(data);
-      setProblem("");
+    try {
+      const data = await api<TransferPage>(
+        "transfers?page=" + requestedPage.current,
+        undefined,
+        session.signal,
+      );
+      if (serial === sequence.current) {
+        requestedPage.current = data.page;
+        setListing(data);
+        setProblem("");
+      }
+      return data.jobs;
+    } finally {
+      if (serial === sequence.current) setChangingPage(false);
     }
-    return data;
-  };
+  }, [session]);
+  function changePage(page: number) {
+    requestedPage.current = page;
+    setChangingPage(true);
+    void update().catch(fail);
+  }
   const refresh = useEffectEvent(async () => {
     try {
       const data = await update();
@@ -216,19 +489,20 @@ export function useTransfers(
       fail(e);
     }
   });
-  const pending = jobs?.some(copying) ?? false;
+  const pollCopies = jobs?.some(copying) ?? false;
   useEffect(() => {
     const active = controllers.current;
     return () => {
+      scheduler.clear();
       session.abort();
       for (const ctl of active.values()) ctl.abort();
     };
-  }, [session]);
+  }, [session, scheduler]);
   useEffect(() => {
     void refresh();
   }, [show]);
   useEffect(() => {
-    if (!pending) return;
+    if (!pollCopies) return;
     let cancelled = false;
     const poll = async () => {
       await refresh();
@@ -239,7 +513,7 @@ export function useTransfers(
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [pending]);
+  }, [pollCopies]);
   async function upload(key: string, file: File, dest: string, job?: Job) {
     const version = file.lastModified + "-" + file.size;
     if (
@@ -267,25 +541,23 @@ export function useTransfers(
     const ctl = new AbortController();
     controllers.current.set(id, ctl);
     originals.current.set(id, file);
+    const transfer = job ?? {
+      id,
+      dest,
+      version,
+      status: "upload",
+      source: "",
+      size: file.size,
+      offset: 0,
+    };
     function report(bytes: number) {
       setQueue((prev) =>
-        prev.map((item) => (item.key === key ? { ...item, id, bytes } : item)),
+        prev.map((item) =>
+          item.key === key ? { ...item, job: transfer, bytes } : item,
+        ),
       );
     }
     report(job?.offset ?? 0);
-    if (!job)
-      setJobs((prev) => [
-        {
-          id,
-          dest,
-          size: file.size,
-          offset: 0,
-          version,
-          status: "upload",
-          source: "",
-        },
-        ...(prev ?? []).filter((j) => j.id !== id),
-      ]);
     let updated: Job[];
     try {
       let offset = job
@@ -320,40 +592,48 @@ export function useTransfers(
         .at(-1) ?? file.name
     );
   }
-  async function send(files: { file: File; dest: string; job?: Job }[]) {
-    const batch = files.map(({ file, job }) => ({
+  function send(files: { file: File; dest: string; job?: Job }[]) {
+    if (session.signal.aborted) return;
+    const batch = files.map(({ file, dest, job }) => ({
       key: crypto.randomUUID(),
       name: file.name,
+      dest,
       size: file.size,
       bytes: job?.offset ?? 0,
+      job,
+      started: false,
     }));
     setQueue((prev) => [...prev, ...batch]);
     let complete = 0;
-    let name = "";
+    const total = files.length;
     for (const [i, { file, dest, job }] of files.entries()) {
-      if (session.signal.aborted) return;
       const { key } = batch[i];
-      let saved: string | undefined;
-      try {
-        saved = await upload(key, file, dest, job);
-        name = saved;
-        complete++;
-      } catch (e) {
-        fail(e);
-      }
-      setQueue((prev) => {
-        const next = saved
-          ? prev.map((item) =>
-              item.key === key
-                ? { ...item, name: saved, bytes: item.size, done: true }
-                : item,
-            )
-          : prev.filter((item) => item.key !== key);
-        return next.some((item) => !item.done) ? next : [];
+      scheduler.add(key, async () => {
+        setQueue((prev) =>
+          prev.map((item) =>
+            item.key === key ? { ...item, started: true } : item,
+          ),
+        );
+        let saved: string | undefined;
+        try {
+          saved = await upload(key, file, dest, job);
+          if (++complete === total)
+            notify("Uploaded " + (total === 1 ? saved : total + " files"));
+        } catch (e) {
+          fail(e);
+        }
+        setQueue((prev) => {
+          const next = saved
+            ? prev.map((item) =>
+                item.key === key
+                  ? { ...item, name: saved, bytes: item.size, done: true }
+                  : item,
+              )
+            : prev.filter((item) => item.key !== key);
+          return next.some((item) => !item.done) ? next : [];
+        });
       });
     }
-    if (complete === files.length && complete)
-      notify("Uploaded " + (complete === 1 ? name : complete + " files"));
   }
   async function start(tree: UploadTree, folder: string) {
     const { folders, files } = tree;
@@ -374,7 +654,7 @@ export function useTransfers(
 
     // A new drop must never append to a paused upload with the same name.
     // Only the explicit Resume action supplies an existing job.
-    await send(
+    send(
       files.map(({ file, parent }) => ({
         file,
         dest: [folder, parent, file.name].filter(Boolean).join("/"),
@@ -385,24 +665,90 @@ export function useTransfers(
     await api("transfers", { source, dest }, session.signal);
     await update();
   }
-  async function dismiss(j: Job) {
-    controllers.current.get(j.id)?.abort();
-    originals.current.delete(j.id);
-    await request("transfers/" + j.id, { method: "DELETE" });
-    await update();
-  }
-  const inFlight = (j: Job) => copying(j) || sent.has(j.id);
-  const rows = [...(jobs ?? [])].sort(
-    (a, b) => Number(inFlight(b)) - Number(inFlight(a)),
+  const dismiss = useCallback(
+    async (j: Job) => {
+      controllers.current.get(j.id)?.abort();
+      try {
+        await request("transfers/" + j.id, {
+          method: "DELETE",
+          signal: session.signal,
+        });
+        originals.current.delete(j.id);
+        await update();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [session, update, fail],
   );
-  const active = rows.filter(inFlight).length;
-  const paused = rows.filter(
-    (j) => j.status === "upload" && !inFlight(j),
-  ).length;
+  const groups: Record<
+    "Active" | "Pending" | "Paused" | "Failed" | "Completed",
+    (Job | UploadItem)[]
+  > = {
+    Active: [],
+    Pending: [],
+    Paused: [],
+    Failed: [],
+    Completed: [],
+  };
+  // An upload can start between server snapshots. Use its local identity
+  // until the server confirms the final name and status.
+  const local = new Set(
+    queue.filter((item) => !item.done).map((item) => item.job?.id),
+  );
+  const completed = new Set<string>();
+  for (const j of jobs ?? []) {
+    if (j.status === "upload" && local.has(j.id)) continue;
+    if (j.status === "done") {
+      groups.Completed.push(j);
+      completed.add(j.id);
+    } else if (j.status === "failed") groups.Failed.push(j);
+    else if (j.status === "queued") groups.Pending.push(j);
+    else if (j.status === "running") groups.Active.push(j);
+    else groups.Paused.push(j);
+  }
+  // The server lists newest first, but the copy worker takes the oldest first.
+  groups.Pending.reverse();
+  for (const item of queue) {
+    if (item.done) continue;
+    if (!item.started) groups.Pending.push(item);
+    else if (!item.job) groups.Active.push(item);
+    else if (!completed.has(item.job.id))
+      groups.Active.push({ ...item.job, offset: item.bytes });
+  }
+  const active = groups.Active.length;
+  const sections = Object.entries(groups).filter(([, rows]) => rows.length);
+  const count = (title: string, rows: (Job | UploadItem)[]) =>
+    title === "Completed" ? listing!.completed : rows.length;
+  const pager = listing && listing.pages > 1 && (
+    <div className="history-pages flex items-center gap-1">
+      {changingPage && <Loading>Loading…</Loading>}
+      <button
+        className="tool"
+        aria-label="Previous completed page"
+        disabled={changingPage || !listing.page}
+        onClick={() => changePage(listing.page - 1)}
+      >
+        <ChevronLeft width={17} height={17} />
+      </button>
+      <span>
+        {listing.page + 1} / {listing.pages}
+      </span>
+      <button
+        className="tool"
+        aria-label="Next completed page"
+        disabled={changingPage || listing.page + 1 >= listing.pages}
+        onClick={() => changePage(listing.page + 1)}
+      >
+        <ChevronRight width={17} height={17} />
+      </button>
+    </div>
+  );
   const summary = jobs && (
-    <span className="muted text-sm">
-      {active} active{paused > 0 && " · " + paused + " paused"} ·{" "}
-      {jobs.filter((j) => j.status === "done").length} completed
+    <span className="transfer-summary muted text-sm">
+      {sections
+        .map(([title, rows]) => count(title, rows) + " " + title.toLowerCase())
+        .join(" · ")}
     </span>
   );
   const panel = (
@@ -410,7 +756,7 @@ export function useTransfers(
       {problem && <p role="alert">{problem}</p>}
       {!jobs ? (
         !problem && <Loading>Loading transfers…</Loading>
-      ) : !jobs.length ? (
+      ) : !sections.length ? (
         <div className="empty flex flex-col gap-3 items-center justify-center">
           <Upload width={32} height={32} />
           <h2>No transfers yet</h2>
@@ -426,145 +772,50 @@ export function useTransfers(
               <th>Actions</th>
             </tr>
           </thead>
-          <tbody>
-            {rows.map((j) => {
-              const done = j.status === "done",
-                sending = sent.has(j.id),
-                failed = j.status === "failed";
-              const offset = sent.get(j.id) ?? j.offset;
-              const percent =
-                j.size || done ? progress(offset, j.size, done) : undefined;
-              const name = j.dest.split("/").at(-1)!;
-              const original = originals.current.get(j.id);
-              const status = done
-                ? "Completed"
-                : failed
-                  ? "Failed"
-                  : sending
-                    ? "Uploading"
-                    : j.status === "running"
-                      ? "Copying"
-                      : j.status === "queued"
-                        ? "Queued"
-                        : "Paused";
-              const Icon = j.source ? Copy : Upload;
-              const resume = (file: File) =>
-                void send([{ file, dest: j.dest, job: j }]);
-              return (
-                <tr key={j.id} data-state={status}>
-                  <td>
-                    <div className="flex items-center gap-3">
-                      <Icon className="shrink-0" width={20} height={20} />
-                      <div className="min-w-0">
-                        <strong className="block truncate" title={name}>
-                          {name}
-                        </strong>
-                        <small className="block truncate" title={j.dest}>
-                          {j.dest.slice(0, -name.length)}
-                        </small>
-                      </div>
-                    </div>
-                  </td>
-                  <td>
-                    <span className="job-state">
-                      {done && <Check width={15} height={15} />}
-                      {status}
-                    </span>
-                  </td>
-                  <td>
-                    <div className="progress-caption">
-                      <small>
-                        {formatSize(offset)}
-                        {j.size > 0 && " / " + formatSize(j.size)}
-                      </small>
-                      <b>{percent !== undefined && percent + "%"}</b>
-                    </div>
-                    <div
-                      className="bar"
-                      role="progressbar"
-                      data-indeterminate={
-                        (percent === undefined && inFlight(j)) || undefined
-                      }
-                      aria-label={name}
-                      aria-valuenow={percent}
-                    >
-                      <span
-                        style={{
-                          transform:
-                            "scaleX(" +
-                            (done
-                              ? 1
-                              : j.size
-                                ? Math.min(0.995, offset / j.size)
-                                : 0.32) +
-                            ")",
-                        }}
+          {sections.map(([title, rows]) => (
+            <TransferGroup
+              key={title}
+              title={title}
+              count={count(title, rows)}
+              pager={title === "Completed" ? pager : null}
+            >
+              {() =>
+                rows.map((j) => {
+                  if ("key" in j)
+                    return (
+                      <WaitingUpload
+                        key={j.key}
+                        item={j}
+                        cancel={cancelPending}
                       />
-                    </div>
-                  </td>
-                  <td>
-                    <div className="job-actions">
-                      {j.status === "upload" &&
-                        (sending ? (
-                          <button
-                            className="tool"
-                            aria-label={"Pause " + name}
-                            title="Pause"
-                            onClick={() =>
-                              controllers.current.get(j.id)?.abort()
+                    );
+                  return (
+                    <JobRow
+                      key={j.id}
+                      job={j}
+                      active={title === "Active"}
+                      dismiss={dismiss}
+                      upload={
+                        j.status === "upload"
+                          ? {
+                              original: originals.current.get(j.id),
+                              pause: () =>
+                                controllers.current.get(j.id)?.abort(),
+                              resume: (file) =>
+                                send([{ file, dest: j.dest, job: j }]),
                             }
-                          >
-                            <Pause />
-                          </button>
-                        ) : original ? (
-                          <button
-                            className="tool"
-                            aria-label={"Resume " + name}
-                            title="Resume"
-                            onClick={() => resume(original)}
-                          >
-                            <Play />
-                          </button>
-                        ) : (
-                          <label
-                            className="tool"
-                            title="Resume with original file"
-                          >
-                            <Play />
-                            <input
-                              type="file"
-                              className="sr-only"
-                              aria-label={
-                                "Resume " + name + " with original file"
-                              }
-                              onChange={(e) => {
-                                const f = e.target.files?.[0];
-                                if (f) resume(f);
-                                e.target.value = "";
-                              }}
-                            />
-                          </label>
-                        ))}
-                      <button
-                        className="tool"
-                        title={done || failed ? "Dismiss" : "Cancel"}
-                        aria-label={
-                          (done || failed ? "Dismiss " : "Cancel ") + name
-                        }
-                        onClick={() => void dismiss(j).catch(fail)}
-                      >
-                        <Close />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
+                          : undefined
+                      }
+                    />
+                  );
+                })
+              }
+            </TransferGroup>
+          ))}
         </table>
       )}
     </>
   );
   const toast = queue.length ? <UploadToast items={queue} /> : null;
-  return { panel, active, summary, start, copy, toast };
+  return { panel, active, summary, start, copy, toast, limit, changeLimit };
 }

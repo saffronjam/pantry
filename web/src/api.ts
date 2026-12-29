@@ -10,6 +10,8 @@ export function homeLocation(me: Me) {
   return me.locations.find((r) => r.default) ?? me.locations[0];
 }
 export type Me = {
+  admin: boolean;
+  concurrentUploads: number;
   id: string;
   name: string;
   sid: string;

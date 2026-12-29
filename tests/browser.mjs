@@ -1,4 +1,5 @@
 import { permissions } from "./permissions.mjs";
+import { transferQueue } from "./transfer-queue.mjs";
 import { checkShellUpdate } from "./upgrade.mjs";
 import { downloads } from "./downloads.mjs";
 import { identityPreviews } from "./identities.mjs";
@@ -1303,6 +1304,7 @@ try {
   console.log(
     "Transfer table, in-flight pause/resume, dismiss and mobile layout passed",
   );
+  await transferQueue({ p, btn, click, dir, chooseFiles, myFiles, shot, call });
   hold = true;
   const longName =
     "December recording from the west coast with a very long filename.wav";

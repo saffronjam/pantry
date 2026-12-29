@@ -498,7 +498,7 @@ export function Sidebar({
   theme: () => void;
   onSignOut: (() => void) | undefined;
   close?: () => void;
-  settings: () => void;
+  settings: (section: "account" | "server") => void;
 }) {
   const home = homeLocation(me);
   const storage =
@@ -632,7 +632,13 @@ export function Sidebar({
               {dark ? <Sun /> : <Moon />}
               {dark ? "Light mode" : "Dark mode"}
             </Choice>
-            <Choice onClick={settings}>
+            {me.admin && (
+              <Choice onClick={() => settings("server")}>
+                <Server />
+                Server settings
+              </Choice>
+            )}
+            <Choice onClick={() => settings("account")}>
               <CircleInfo />
               Account settings
             </Choice>

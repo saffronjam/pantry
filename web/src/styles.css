@@ -423,7 +423,8 @@ h1 {
   letter-spacing: -0.03em;
 }
 
-.collection .count {
+.collection .count,
+.transfer-heading .count {
   font: 500 12px/19px var(--mono);
   color: var(--secondary);
   background: var(--surface);
@@ -1831,6 +1832,35 @@ h1 {
 .trash-selection svg {
   color: var(--secondary);
 }
+.upload-limit {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 3px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  margin-top: 14px;
+  padding: 4px;
+}
+.upload-limit span {
+  display: grid;
+  place-items: center;
+  height: 36px;
+  cursor: pointer;
+  font-weight: 560;
+  border-radius: 5px;
+}
+.upload-limit span:hover {
+  background: var(--hover);
+}
+.upload-limit input:checked + span {
+  background: var(--ink);
+  color: var(--canvas);
+}
+.upload-limit input:focus-visible + span {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
 .transfers {
   table-layout: fixed;
   width: 100%;
@@ -1838,25 +1868,30 @@ h1 {
   border-spacing: 0 4px;
   font-variant-numeric: tabular-nums;
 }
-.transfers th,
+.transfer-summary {
+  font-variant-numeric: tabular-nums;
+  text-wrap: balance;
+  text-align: right;
+}
+.transfers thead th,
 .transfers td {
   text-align: left;
   padding: 16px 14px;
 }
-.transfers th {
+.transfers thead th {
   font-weight: 500;
   color: var(--secondary);
   background: var(--surface);
   padding-block: 10px;
   font-size: 13px;
 }
-.transfers th:nth-child(2) {
+.transfers thead th:nth-child(2) {
   width: 18%;
 }
-.transfers th:nth-child(3) {
+.transfers thead th:nth-child(3) {
   width: 33%;
 }
-.transfers th:last-child {
+.transfers thead th:last-child {
   width: 107px;
   text-align: right;
 }
@@ -1878,6 +1913,52 @@ h1 {
 }
 .transfers strong {
   font-weight: 560;
+}
+.transfer-heading th {
+  padding: 8px 0 0;
+  text-align: left;
+}
+.transfers tbody + tbody .transfer-heading th {
+  padding-top: 21px;
+}
+.transfer-heading button[aria-expanded] {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  padding: 6px 10px;
+  font-size: 16px;
+  font-weight: 585;
+  letter-spacing: -0.025em;
+  border-radius: 7px;
+}
+.transfer-heading button[aria-expanded]::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  margin-left: 6px;
+  background: var(--edge);
+}
+.transfer-heading button:hover {
+  background: var(--surface);
+}
+.history-pages {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.history-pages [role="status"] {
+  position: absolute;
+  right: var(--gap);
+  margin-bottom: 60px;
+}
+.transfer-heading svg,
+.transfers [data-state="Pending"] .job-state,
+.transfers [data-state="Starting"] .job-state {
+  color: var(--secondary);
+}
+.transfers [data-state="Pending"] td {
+  padding-block: 10px;
 }
 .job-state,
 .job-actions,
@@ -1963,7 +2044,7 @@ h1 {
   .transfers thead {
     display: none;
   }
-  .transfers tr {
+  .transfers tr:not(.transfer-heading) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
@@ -1975,6 +2056,20 @@ h1 {
     border: none;
     padding: 0 4px;
     min-width: 0;
+  }
+  .transfers .transfer-heading,
+  .transfer-heading th {
+    display: block;
+  }
+  .transfer-heading button[aria-expanded] {
+    padding-inline: 0;
+  }
+  .transfers [data-state="Pending"] td {
+    padding-block: 0;
+  }
+  .transfer-summary {
+    flex: 1;
+    font-size: 12px;
   }
   .transfers td:nth-child(2) {
     justify-self: end;

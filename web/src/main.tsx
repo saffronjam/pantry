@@ -15,9 +15,16 @@ import {
   type Me,
 } from "./api";
 import { useTransfers } from "./transfers";
+import { ServerSettings } from "./server-settings";
 import { ChooseDestination, type Destination } from "./destination";
 import { Permissions } from "./permissions";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -132,8 +139,22 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   const [preparing, setPreparing] = useState(0);
   const slowZip = useDelayed(preparing ? true : undefined);
   const reload = () => update((s) => s + 1);
-  const transfers = useTransfers(showTransfers, reload, (message, failed) =>
-    setNotice({ message, failed }),
+  const [notice, setNotice] = useState<{
+    message: string;
+    failed?: boolean;
+    undo?: () => void;
+  }>();
+  const notify = useCallback(
+    (message: string, failed?: boolean) => setNotice({ message, failed }),
+    [],
+  );
+  const [settings, setSettings] = useState<"account" | "server">();
+  const transfers = useTransfers(
+    showTransfers,
+    me.concurrentUploads,
+    settings === "server",
+    reload,
+    notify,
   );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Kind | "all">("all");
@@ -149,7 +170,6 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   );
   const [drawer, setDrawer] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-  const [about, setAbout] = useState(false);
   const [quick, setQuick] = useState<boolean>(() => !!history.state?.quick);
   const [preview, setPreview] = useState<string>(
     () => history.state?.preview ?? "",
@@ -168,11 +188,6 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   const [storageOpen, setStorageOpen] = useState(false);
   const folderInput = useRef<HTMLInputElement>(null);
   const [prompt, setPrompt] = useState<PromptState>();
-  const [notice, setNotice] = useState<{
-    message: string;
-    failed?: boolean;
-    undo?: () => void;
-  }>();
   const input = useRef<HTMLInputElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const main = useRef<HTMLDivElement>(null);
@@ -633,8 +648,8 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
     dark,
     theme: () => setDark(!dark),
     onSignOut: signingOut ? undefined : logout,
-    settings: () => {
-      setAbout(true);
+    settings: (section: "account" | "server") => {
+      setSettings(section);
       setDrawer(false);
     },
   };
@@ -1295,8 +1310,19 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
           total={files.length}
         />
       )}
-      {about && (
-        <Account me={me} refresh={refresh} close={() => setAbout(false)} />
+      {settings === "account" && (
+        <Account
+          me={me}
+          refresh={refresh}
+          close={() => setSettings(undefined)}
+        />
+      )}
+      {settings === "server" && me.admin && (
+        <ServerSettings
+          limit={transfers.limit}
+          save={transfers.changeLimit}
+          close={() => setSettings(undefined)}
+        />
       )}
       {target && (
         <ChooseDestination
