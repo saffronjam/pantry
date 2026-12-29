@@ -105,6 +105,13 @@ pub struct User {
     pub sid: String,
 }
 impl User {
+    pub fn is_admin(&self, db: &Connection) -> Result<bool> {
+        Ok(db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM users WHERE id=?1 AND epoch=?2 AND disabled=0 AND admin=1)",
+            params![self.id, self.epoch],
+            |r| r.get(0),
+        )?)
+    }
     pub fn current(&self, db: &Connection) -> Result<()> {
         if !db.query_row(
             "SELECT EXISTS(SELECT 1 FROM users WHERE id=?1 AND epoch=?2 AND disabled=0)",
@@ -579,9 +586,12 @@ async fn me(State(app): State<App>, Extension(u): Extension<User>) -> Api {
         "SELECT json_object('id',id,'device',device,'touched',touched) FROM sessions WHERE owner=?1 AND touched>unixepoch()-86400 AND created>unixepoch()-604800",
         &u.id,
     )?;
-    Ok(Json(
-        json!({"id":u.id,"name":u.name,"credentials":credentials,"sessions":sessions,"sid":u.sid,"locations":storage::locations(&app,&u,home.as_deref())}),
-    ))
+    Ok(Json(json!({
+        "id":u.id, "name":u.name, "admin":u.is_admin(&db)?,
+        "concurrentUploads":app.uploads.limit(),
+        "credentials":credentials, "sessions":sessions, "sid":u.sid,
+        "locations":storage::locations(&app,&u,home.as_deref())
+    })))
 }
 async fn logout(State(app): State<App>, Extension(u): Extension<User>) -> Result<Response> {
     app.db()

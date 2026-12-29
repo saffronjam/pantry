@@ -1,6 +1,7 @@
 mod archives;
 mod auth;
 mod certificates;
+mod settings;
 mod storage;
 mod thumbnails;
 mod transfers;
@@ -126,6 +127,7 @@ struct Server {
     web: Webauthn,
     flows: Mutex<auth::Flows>,
     roots: HashMap<String, storage::Root>,
+    uploads: settings::Uploads,
     writes: Arc<tokio::sync::Mutex<()>>,
     thumbs: Arc<tokio::sync::Semaphore>,
     cache: thumbnails::Cache,
@@ -265,6 +267,7 @@ async fn main() -> anyhow::Result<()> {
     let roots = storage::roots(&config)?;
     auth::init(&mut db, &config.origin)?;
     let app = Arc::new(Server {
+        uploads: settings::Uploads::load(&db)?,
         db: Mutex::new(db),
         origin: config.origin.clone(),
         host: config.origin.split_once("://").unwrap().1.into(),
@@ -279,6 +282,7 @@ async fn main() -> anyhow::Result<()> {
     });
     let private = auth::private()
         .merge(archives::routes())
+        .merge(settings::routes())
         .merge(storage::routes())
         .merge(transfers::routes())
         .route_layer(middleware::from_fn_with_state(app.clone(), auth::guard));

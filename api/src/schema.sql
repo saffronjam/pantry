@@ -1,4 +1,6 @@
 CREATE TABLE IF NOT EXISTS instance(id INTEGER PRIMARY KEY CHECK(id=1), origin TEXT NOT NULL, setup TEXT, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS server_settings(id INTEGER PRIMARY KEY CHECK(id=1), concurrent_uploads INTEGER NOT NULL CHECK(concurrent_uploads BETWEEN 1 AND 6));
+INSERT OR IGNORE INTO server_settings(id,concurrent_uploads) VALUES(1,3);
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, admin INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0, grants TEXT NOT NULL, epoch INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS home_locations(owner TEXT PRIMARY KEY REFERENCES users(id), location TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS keys(id TEXT PRIMARY KEY, owner TEXT REFERENCES users(id), label TEXT NOT NULL, credential TEXT NOT NULL, created INTEGER NOT NULL);
@@ -6,3 +8,4 @@ CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT 
 CREATE TABLE IF NOT EXISTS marks(owner TEXT REFERENCES users(id), path TEXT, starred INTEGER, pinned INTEGER, PRIMARY KEY(owner,path));
 CREATE TABLE IF NOT EXISTS trash(id TEXT PRIMARY KEY, owner TEXT, path TEXT, created INTEGER, state TEXT DEFAULT 'ready');
 CREATE TABLE IF NOT EXISTS transfers(id TEXT PRIMARY KEY,owner TEXT,source TEXT,dest TEXT,size INTEGER,offset INTEGER,status TEXT,updated INTEGER,epoch INTEGER,version TEXT);
+CREATE INDEX IF NOT EXISTS transfer_history ON transfers(owner,epoch,status,updated);

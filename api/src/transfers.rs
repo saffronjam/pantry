@@ -3,7 +3,7 @@ use auth::User;
 use axum::{
     Extension,
     body::Bytes,
-    extract::{DefaultBodyLimit, Path},
+    extract::{DefaultBodyLimit, FromRequest, Path, Query},
     routing::head,
 };
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -111,22 +111,78 @@ impl Transfer {
         Ok(())
     }
 }
-async fn list(State(app): State<App>, Extension(u): Extension<User>) -> Api {
-    let db = app.db();
-    u.current(&db)?;
-    let mut stmt = db.prepare(
-        "SELECT id FROM transfers WHERE owner=?1 AND epoch=?2 ORDER BY updated DESC, rowid DESC LIMIT 200",
+#[derive(Deserialize)]
+struct History {
+    page: Option<u32>,
+}
+
+async fn list(
+    State(app): State<App>,
+    Extension(u): Extension<User>,
+    Query(history): Query<History>,
+) -> Api {
+    const PAGE_SIZE: i64 = 200;
+    let mut db = app.db();
+    let tx = db.transaction()?;
+    u.current(&tx)?;
+    // Apply current location grants before counting and paging. In particular,
+    // a removed mount must not leave a page full of invisible history.
+    let locations = |write| {
+        let ids: Vec<_> = app
+            .roots
+            .keys()
+            .filter(|id| resolve(&app, &u, id, write).is_ok())
+            .collect();
+        serde_json::to_string(&ids)
+    };
+    let writable = locations(true)?;
+    let readable = locations(false)?;
+    const VISIBLE: &str = "owner=?1 AND epoch=?2
+        AND substr(dest,1,instr(dest,'/')-1) IN (SELECT value FROM json_each(?3))
+        AND (source='' OR substr(source,1,instr(source,'/')-1) IN (SELECT value FROM json_each(?4)))";
+    let completed: i64 = tx.query_row(
+        &format!("SELECT count(*) FROM transfers WHERE status='done' AND {VISIBLE}"),
+        params![u.id, u.epoch, writable, readable],
+        |r| r.get(0),
     )?;
+    let pages = (completed + PAGE_SIZE - 1) / PAGE_SIZE;
+    let page = i64::from(history.page.unwrap_or_default()).min((pages - 1).max(0));
+    // Only completed history is paged, so unfinished jobs remain reachable.
+    let mut stmt = tx.prepare(&format!(
+        "SELECT id,source,dest,size,offset,status,version FROM transfers
+         WHERE (status<>'done' AND {VISIBLE}) OR rowid IN (
+             SELECT rowid FROM transfers WHERE status='done' AND {VISIBLE}
+             ORDER BY updated DESC, rowid DESC LIMIT ?5 OFFSET ?6
+         ) ORDER BY updated DESC, rowid DESC",
+    ))?;
     let mut out = vec![];
-    for id in stmt.query_map(params![u.id, u.epoch], |r| r.get::<_, String>(0))? {
-        let t = find(&db, &id?)?;
-        if resolve(&app, &u, &t.dest, true).is_ok()
-            && (t.source.is_empty() || resolve(&app, &u, &t.source, false).is_ok())
+    let mut rows = stmt.query(params![
+        u.id,
+        u.epoch,
+        writable,
+        readable,
+        PAGE_SIZE,
+        page * PAGE_SIZE
+    ])?;
+    while let Some(row) = rows.next()? {
+        let source: String = row.get(1)?;
+        let dest: String = row.get(2)?;
+        if resolve(&app, &u, &dest, true).is_ok()
+            && (source.is_empty() || resolve(&app, &u, &source, false).is_ok())
         {
-            out.push(json!({"id":t.id,"source":t.source,"dest":t.dest,"size":t.size,"offset":t.offset,"status":t.status,"version":t.version}));
+            out.push(json!({
+                "id":row.get::<_,String>(0)?, "source":source, "dest":dest,
+                "size":row.get::<_,i64>(3)?, "offset":row.get::<_,i64>(4)?,
+                "status":row.get::<_,String>(5)?, "version":row.get::<_,String>(6)?
+            }));
         }
     }
-    Ok(Json(json!(out)))
+    if history.page.is_none() {
+        return Ok(Json(Value::Array(out)));
+    }
+    Ok(Json(
+        json!({"jobs":out, "completed":completed, "page":page, "pages":pages}),
+    ))
 }
 async fn create(
     State(app): State<App>,
@@ -222,8 +278,12 @@ async fn append(
     Extension(u): Extension<User>,
     Path(id): Path<String>,
     h: HeaderMap,
-    bytes: Bytes,
+    request: Request,
 ) -> Result<Response> {
+    let _slot = app.uploads.acquire().await;
+    let bytes = Bytes::from_request(request, &app)
+        .await
+        .map_err(|e| Error(e.status(), "Cannot read upload chunk"))?;
     let _write = app.writes.lock().await;
     let mut t = find(&app.db(), &id)?;
     let (r, _) = t.check(&app, &u)?;

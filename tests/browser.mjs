@@ -162,6 +162,7 @@ try {
     "content?path=media/server.rs",
     "archives/unknown",
     "transfers",
+    "server-settings",
     "me",
     "inspect?path=media/alpine.jpg",
     "thumbnail?path=media/alpine.jpg",
@@ -1364,6 +1365,9 @@ try {
   const grants = (value) =>
     db.run("UPDATE users SET grants=? WHERE id=?", [value, owner.id]);
   grants("{}");
+  const historyWithoutAccess = (await call(p, "transfers?page=0")).data;
+  assert.equal(historyWithoutAccess.completed, 0);
+  assert.deepEqual(historyWithoutAccess.jobs, []);
   for (const path of [
     "files?path=media",
     "usage?path=media",
