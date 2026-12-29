@@ -5,6 +5,7 @@ import { start, stop } from "./fixture.mjs";
 export async function creationPermissions({ p, btn, click, dir, call, shot }) {
   const settings = p.getByRole("dialog", { name: "Server settings" });
   const digits = settings.getByLabel("Octal mode");
+  const fileMode = settings.getByRole("textbox", { name: "Files" });
   const mode = (path) => statSync(dir + "/" + path).mode & 0o777;
   const get = async () => (await call(p, "server-settings")).data;
   const post = (body) => call(p, "server-settings", "POST", body);
@@ -62,16 +63,35 @@ export async function creationPermissions({ p, btn, click, dir, call, shot }) {
   await open();
   assert(await settings.getByRole("radio", { name: "Static" }).isChecked());
   assert.equal(await digits.inputValue(), "750");
-  await digits.fill("888");
-  assert(await btn("Save").isDisabled());
+  assert.equal(await fileMode.inputValue(), "640");
+  assert(await fileMode.evaluate((el) => el.readOnly));
+  const initialHeight = (await settings.boundingBox()).height;
+  for (const invalid of ["888", "077", "70"]) {
+    await digits.fill(invalid);
+    assert(await btn("Save").isDisabled());
+    assert.equal(await digits.getAttribute("aria-invalid"), "true");
+    assert.equal(await settings.getByRole("alert").count(), 0);
+    assert.equal((await settings.boundingBox()).height, initialHeight);
+    assert.equal(await fileMode.inputValue(), "");
+  }
+  await shot("invalid-mode");
+  await digits.fill("755");
+  assert.equal(await fileMode.inputValue(), "644");
   await digits.fill("770");
+  assert.equal(await digits.getAttribute("aria-invalid"), "false");
+  assert.equal(await fileMode.inputValue(), "660");
   await settings.getByLabel("Others read").check();
   await settings.getByLabel("Others enter").check();
   assert.equal(await digits.inputValue(), "775");
-  await settings.getByText("Files use 664").waitFor();
+  assert.equal(await fileMode.inputValue(), "664");
   await shot("static");
-  await p.setViewportSize({ width: 360, height: 720 });
-  assert(await settings.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await p.setViewportSize({ width: 320, height: 560 });
+  assert(
+    await settings.evaluate(
+      (el) =>
+        el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+    ),
+  );
   await shot("static-mobile");
   await p.setViewportSize({ width: 1344, height: 824 });
   await save();
@@ -82,12 +102,12 @@ export async function creationPermissions({ p, btn, click, dir, call, shot }) {
   assert.equal(mode("media/Defaults/Sub"), 0o775);
   assert.equal(mode("media/Defaults/Sub/file.txt"), 0o664);
   await open();
-  await settings.getByText("Parent", { exact: true }).click();
-  assert.equal(await digits.count(), 0);
+  await settings.getByText("Follow parent", { exact: true }).click();
+  assert.equal(await settings.getByRole("textbox").count(), 0);
   assert.equal(await settings.getByRole("checkbox").count(), 0);
   await shot("parent");
   await save();
-  // Older clients changing the concurrency limit must preserve Parent.
+  // Older clients changing the concurrency limit must preserve Follow parent.
   assert.equal(
     (await post({ concurrentUploads: initial.concurrentUploads })).status,
     200,
@@ -96,7 +116,9 @@ export async function creationPermissions({ p, btn, click, dir, call, shot }) {
   await start(false);
   assert.deepEqual((await get()).defaultPermissions, parent);
   await open();
-  assert(await settings.getByRole("radio", { name: "Parent" }).isChecked());
+  assert(
+    await settings.getByRole("radio", { name: "Follow parent" }).isChecked(),
+  );
   await click("Cancel");
   chmodSync(dir + "/media/Defaults", 0o755);
   await mkdir("media/Defaults/Season");

@@ -45,8 +45,8 @@ Admins can choose **Settings → Server settings → Concurrent uploads**. The s
 
 Admins can choose **Settings → Server settings → Default permissions** for all users and writable locations. Choose a mode and verify the change with your passkey.
 
-- **Static** uses the same permissions for every new folder. Set the checkboxes or enter an octal mode. The initial setting is `750` for folders and `640` for files.
-- **Parent** uses the permissions of the destination folder. For example, inside a `755` folder, new folders get `755` and files get `644`.
+- **Static** uses the same permissions for every new folder. Set the checkboxes or enter an octal mode in **Folders**. The read-only **Files** field updates as you edit. The initial setting is `750` for folders and `640` for files.
+- **Follow parent** uses the permissions of the destination folder. For example, inside a `755` folder, new folders get `755` and files get `644`.
 
 Both modes apply to new folders, uploads and copies. Files take only the read and write bits. The setting does not change ownership, existing items, moves or restores.
 

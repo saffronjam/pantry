@@ -1839,7 +1839,7 @@ h1 {
   background: var(--surface);
   border: 1px solid var(--edge);
   border-radius: 9px;
-  margin-top: 14px;
+  margin-top: 10px;
   padding: 4px;
 }
 .creation-settings {
@@ -1848,11 +1848,26 @@ h1 {
 .permission-source {
   grid-template-columns: repeat(2, 1fr);
 }
-.server-settings .permission-folder {
+.default-modes {
+  display: flex;
+  gap: 24px;
   margin-top: 16px;
 }
-.server-settings table {
-  margin-top: 12px;
+.default-modes label {
+  flex: auto;
+  gap: 12px;
+  font-size: 13px;
+}
+.default-modes .field {
+  flex: 1;
+  min-width: 0;
+}
+.default-modes .field:read-only {
+  background: var(--surface);
+  border-color: var(--edge);
+  color: var(--secondary);
+  cursor: text;
+  box-shadow: none;
 }
 .upload-limit span {
   display: grid;
@@ -2588,7 +2603,7 @@ body:has(.drag-preview) .app * {
 .permission-folder .folder-art {
   width: 40px;
 }
-.permission-folder .field {
+.permissions .field {
   width: 62px;
   padding: 8px;
   color: var(--ink);
@@ -2596,10 +2611,38 @@ body:has(.drag-preview) .app * {
   font: 550 15px var(--mono);
   letter-spacing: 0.06em;
 }
+.permissions .field[aria-invalid="true"] {
+  border-color: #dc3d45;
+  outline: none;
+  box-shadow: none;
+}
+.permissions .field[aria-invalid="true"]:focus {
+  box-shadow: inset 0 0 0 1px #dc3d45;
+}
+.permissions .primary {
+  gap: 6px;
+}
+.permissions .primary svg {
+  translate: 0 -1px;
+}
 .permissions table {
   width: 100%;
   table-layout: fixed;
   margin-top: 20px;
+}
+.server-settings table {
+  margin-top: 14px;
+}
+@media (max-height: 610px) {
+  .modal:has(.server-settings) {
+    padding-block: 14px;
+  }
+  .modal:has(.server-settings) header {
+    margin-bottom: 12px;
+  }
+  .server-settings :is(.creation-settings, .default-modes, table, footer) {
+    margin-top: 12px;
+  }
 }
 .permissions th {
   font-weight: 500;

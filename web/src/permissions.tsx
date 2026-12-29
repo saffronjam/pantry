@@ -37,8 +37,12 @@ export function PermissionEditor({
   const { original, mode, digits, invalid, edit } = value;
   return (
     <>
-      <div className="permission-folder flex items-center gap-3">
-        {item ? (
+      <div
+        className={
+          item ? "permission-folder flex items-center gap-3" : "default-modes"
+        }
+      >
+        {item && (
           <>
             <FolderArt color={item.color} />
             <div className="min-w-0 grow">
@@ -50,16 +54,11 @@ export function PermissionEditor({
               </div>
             </div>
           </>
-        ) : (
-          <div className="grow">
-            <div className="font-semibold">New folders</div>
-            <div className="muted text-sm">
-              Files use <span className="font-mono">{octal(mode & 0o666)}</span>
-            </div>
-          </div>
         )}
         <label className="flex items-center gap-2 text-sm muted">
-          {mode !== original ? (
+          {!item ? (
+            "Folders"
+          ) : mode !== original ? (
             <span className="flex items-center gap-1">
               {octal(original)}
               <ArrowRight width={14} height={14} />
@@ -68,15 +67,26 @@ export function PermissionEditor({
             "Mode"
           )}
           <input
-            aria-label="Octal mode"
+            aria-label={item ? "Octal mode" : "Folders (octal mode)"}
             className="field"
             inputMode="numeric"
             maxLength={3}
             value={digits}
             aria-invalid={!!invalid}
+            aria-description={invalid || undefined}
             onChange={(e) => edit(e.target.value)}
           />
         </label>
+        {!item && (
+          <label className="flex items-center gap-2 text-sm muted">
+            Files
+            <input
+              className="field"
+              readOnly
+              value={invalid ? "" : octal(mode & 0o666)}
+            />
+          </label>
+        )}
       </div>
       <table>
         <thead>
@@ -200,11 +210,11 @@ export function Permissions({
             Pantry doesn’t own this folder. Only its owner can change
             permissions on the server.
           </p>
-        ) : invalid || failure ? (
+        ) : failure ? (
           <p className="mt-4 danger" role="alert">
-            {invalid || failure}
+            {failure}
           </p>
-        ) : mode & 0o002 ? (
+        ) : !invalid && (mode & 0o002) !== 0 ? (
           <p className="mt-4 danger">
             Other users on the server will have write access.
           </p>
@@ -220,7 +230,7 @@ export function Permissions({
           </button>
           {item.owned && (
             <button type="submit" className="primary" disabled={disabled}>
-              <Lock width={16} height={16} />
+              <Lock width={16} height={16} aria-hidden="true" />
               {slow ? <span role="status">Saving…</span> : "Save permissions"}
             </button>
           )}

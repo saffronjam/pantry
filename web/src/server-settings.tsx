@@ -100,9 +100,6 @@ export function ServerSettings({
       >
         <fieldset disabled={saving}>
           <legend className="font-semibold">Concurrent uploads</legend>
-          <p className="muted text-sm mt-1">
-            Limit how many files can upload at once across all users.
-          </p>
           <div className="upload-limit">
             {[1, 2, 3, 4, 5, 6].map((n) => (
               <label key={n}>
@@ -124,9 +121,6 @@ export function ServerSettings({
         </fieldset>
         <fieldset className="creation-settings" disabled={saving}>
           <legend className="font-semibold">Default permissions</legend>
-          <p className="muted text-sm mt-1">
-            For new folders and files in all writable locations.
-          </p>
           <div className="upload-limit permission-source">
             {(["static", "parent"] as const).map((option) => (
               <label key={option}>
@@ -140,24 +134,17 @@ export function ServerSettings({
                     setFailure("");
                   }}
                 />
-                <span>{option === "static" ? "Static" : "Parent"}</span>
+                <span>{option === "static" ? "Static" : "Follow parent"}</span>
               </label>
             ))}
           </div>
-          {source === "static" ? (
-            <PermissionEditor value={editor} />
-          ) : (
-            <p className="muted text-sm mt-4">
-              New folders match their parent. Files inherit its read and write
-              permissions.
-            </p>
-          )}
+          {source === "static" && <PermissionEditor value={editor} />}
         </fieldset>
-        {invalid || failure ? (
+        {failure ? (
           <p className="mt-4 danger" role="alert">
-            {invalid || failure}
+            {failure}
           </p>
-        ) : source === "static" && (editor.mode & 0o002) !== 0 ? (
+        ) : source === "static" && !invalid && (editor.mode & 0o002) !== 0 ? (
           <p className="mt-4 danger">
             Other users on the server will have write access.
           </p>
@@ -172,7 +159,7 @@ export function ServerSettings({
             Cancel
           </button>
           <button className="primary" type="submit" disabled={disabled}>
-            {changed && <Lock width={16} height={16} />}
+            {changed && <Lock width={16} height={16} aria-hidden="true" />}
             {slow ? <span role="status">Saving…</span> : "Save"}
           </button>
         </footer>
