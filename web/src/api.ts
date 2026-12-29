@@ -9,9 +9,12 @@ export type LocationInfo = {
 export function homeLocation(me: Me) {
   return me.locations.find((r) => r.default) ?? me.locations[0];
 }
-export type Me = {
-  admin: boolean;
+export type ServerConfig = {
   concurrentUploads: number;
+  defaultPermissions: { source: "static"; mode: number } | { source: "parent" };
+};
+export type Me = ServerConfig & {
+  admin: boolean;
   id: string;
   name: string;
   sid: string;

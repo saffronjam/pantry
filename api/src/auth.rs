@@ -27,6 +27,7 @@ pub fn init(db: &mut Connection, origin: &str) -> anyhow::Result<()> {
     let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     anyhow::ensure!(version <= 2, "Database requires a newer version of Pantry");
     tx.execute_batch(include_str!("schema.sql"))?;
+    settings::init(&tx)?;
     let initial = tx.execute("INSERT OR IGNORE INTO instance VALUES(1,?1,'',0)", [origin])? == 1;
     let old: String = tx.query_row("SELECT origin FROM instance", [], |r| r.get(0))?;
     anyhow::ensure!(old == origin, "Origin differs from initialized instance");
@@ -588,7 +589,7 @@ async fn me(State(app): State<App>, Extension(u): Extension<User>) -> Api {
     )?;
     Ok(Json(json!({
         "id":u.id, "name":u.name, "admin":u.is_admin(&db)?,
-        "concurrentUploads":app.uploads.limit(),
+        "concurrentUploads":app.uploads.limit(),"defaultPermissions":settings::defaults(&db)?,
         "credentials":credentials, "sessions":sessions, "sid":u.sid,
         "locations":storage::locations(&app,&u,home.as_deref())
     })))

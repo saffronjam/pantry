@@ -151,7 +151,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
   const [settings, setSettings] = useState<"account" | "server">();
   const transfers = useTransfers(
     showTransfers,
-    me.concurrentUploads,
+    me,
     settings === "server",
     reload,
     notify,
@@ -1319,8 +1319,8 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
       )}
       {settings === "server" && me.admin && (
         <ServerSettings
-          limit={transfers.limit}
-          save={transfers.changeLimit}
+          config={transfers.config}
+          save={transfers.changeConfig}
           close={() => setSettings(undefined)}
         />
       )}

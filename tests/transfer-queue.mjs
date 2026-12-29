@@ -187,6 +187,14 @@ export async function transferQueue({
     );
     await p.keyboard.press("Escape");
     assert.equal((await configure(6)).status, 403);
+    assert.equal(
+      (
+        await call(p, "server-settings", "POST", {
+          defaultPermissions: { source: "parent" },
+        })
+      ).status,
+      403,
+    );
     assert.equal((await call(p, "me")).data.concurrentUploads, 1);
     await chooseFiles.setInputFiles(file(7));
     await p.getByText("Uploaded Sample 7.txt", { exact: true }).waitFor();

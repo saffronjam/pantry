@@ -43,6 +43,15 @@ Admins can choose **Settings → Server settings → Concurrent uploads**. The s
 
 ## Folder permissions
 
+Admins can choose **Settings → Server settings → Default permissions** for all users and writable locations. Choose a mode and verify the change with your passkey.
+
+- **Static** uses the same permissions for every new folder. Set the checkboxes or enter an octal mode. The initial setting is `750` for folders and `640` for files.
+- **Parent** uses the permissions of the destination folder. For example, inside a `755` folder, new folders get `755` and files get `644`.
+
+Both modes apply to new folders, uploads and copies. Files take only the read and write bits. The setting does not change ownership, existing items, moves or restores.
+
+### Change an existing folder
+
 Right-click a folder or open **…** and choose **Edit permissions**. The numbers next to Owner and Group are the server’s user and group IDs. **Folder details** and **File details** also show these IDs and the current mode.
 
 Use the checkboxes or enter a three-digit octal mode. An app that runs as a different user outside the folder’s group needs **Read** and **Enter** under **Others** to browse the folder. For example, changing `750` to `755` lets other local users browse without granting write access.

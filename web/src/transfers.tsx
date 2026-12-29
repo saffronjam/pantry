@@ -12,7 +12,7 @@ import {
   Clock,
 } from "pixelarticons/react";
 import { Loading, useDelayed } from "./loading";
-import { useUploadLimit } from "./server-settings";
+import { useServerSettings } from "./server-settings";
 import { UploadQueue } from "./upload-queue";
 import type { UploadTree } from "./selection";
 import {
@@ -24,7 +24,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { api, request, describe } from "./api";
+import { api, request, describe, type ServerConfig } from "./api";
 import { sendFile } from "./upload";
 import { formatSize } from "./files";
 type Job = {
@@ -393,7 +393,7 @@ function UploadToast({
 
 export function useTransfers(
   show: boolean,
-  initialLimit: number,
+  initial: ServerConfig,
   settingsOpen: boolean,
   reload: () => void,
   notify: (message: string, failed?: boolean) => void,
@@ -403,16 +403,19 @@ export function useTransfers(
   const requestedPage = useRef(0);
   const [changingPage, setChangingPage] = useState(false);
   const [queue, setQueue] = useState<UploadItem[]>([]);
-  const { limit, changeLimit } = useUploadLimit(
-    initialLimit,
+  const { config, changeConfig } = useServerSettings(
+    initial,
     settingsOpen,
     queue.some((item) => !item.started),
   );
   const [reconnecting, setReconnecting] = useState(false);
   const [scheduler] = useState(
-    () => new UploadQueue(initialLimit, setReconnecting),
+    () => new UploadQueue(initial.concurrentUploads, setReconnecting),
   );
-  useEffect(() => scheduler.setLimit(limit), [scheduler, limit]);
+  useEffect(
+    () => scheduler.setLimit(config.concurrentUploads),
+    [scheduler, config.concurrentUploads],
+  );
   const controllers = useRef(new Map<string, AbortController>());
   const cancelPending = useCallback(
     (key: string) => {
@@ -802,5 +805,5 @@ export function useTransfers(
   const toast = queue.length ? (
     <UploadToast items={queue} reconnecting={reconnecting} />
   ) : null;
-  return { panel, active, summary, start, copy, toast, limit, changeLimit };
+  return { panel, active, summary, start, copy, toast, config, changeConfig };
 }

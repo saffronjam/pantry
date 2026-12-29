@@ -102,12 +102,16 @@ impl Transfer {
             }
         }
     }
+    fn complete_upload(&self, app: &App, u: &User, file: &std::fs::File) -> Result<()> {
+        // Use the destination folder, never the private staging directory.
+        let (root, path) = self.check(app, u)?;
+        let policy = settings::defaults(&app.db())?;
+        let mode = root.creation_mode(path, policy)?;
+        storage::set_creation_mode(file, mode)?;
+        file.sync_all()?;
+        self.complete(app, u)
+    }
     fn complete(&self, app: &App, u: &User) -> Result<()> {
-        // Empty uploads have no final PATCH to sync their staging file.
-        if self.source.is_empty() && self.size == 0 {
-            let (r, _) = self.check(app, u)?;
-            r.writer(&self.temp())?.sync_data()?;
-        }
         let dest = self.publish(app, u)?;
         // Directory copies have no upfront size. Their byte count comes from tick().
         app.db().execute(
@@ -227,7 +231,7 @@ async fn create(
         if let Some(existing) = existing {
             existing.check(&app, &u)?;
             if existing.size == 0 && existing.status != "done" {
-                existing.complete(&app, &u)?;
+                existing.complete_upload(&app, &u, &r.writer(&existing.temp())?)?;
             }
             return Ok(Json(
                 json!({"id":id, "offset":app.uploads.offset(&id, existing.offset)}),
@@ -289,7 +293,7 @@ async fn create(
         return Err(e.into());
     }
     if t.source.is_empty() && t.size == 0 {
-        t.complete(&app, &u)?;
+        t.complete_upload(&app, &u, &r.writer(&t.temp())?)?;
     }
     Ok(Json(json!({"id":t.id,"offset":0})))
 }
@@ -368,11 +372,10 @@ async fn append(
         f.seek(SeekFrom::Start(offset))?;
         f.write_all(&bytes)?;
         if !buffered || end == t.size || end - t.offset >= CHECKPOINT {
-            f.sync_data()?;
             if end == t.size {
-                t.offset = end;
-                t.complete(&app, &u)?;
+                t.complete_upload(&app, &u, &f)?;
             } else {
+                f.sync_data()?;
                 app.db().execute(
                     "UPDATE transfers SET offset=?1,updated=?2 WHERE id=?3",
                     params![end as i64, now(), id],
@@ -412,6 +415,7 @@ struct CopyJob<'a> {
     u: &'a User,
     source: &'a Root,
     dest: &'a Root,
+    mode: u32,
 }
 impl CopyJob<'_> {
     fn tick(&self, n: usize) -> Result<()> {
@@ -437,7 +441,9 @@ impl CopyJob<'_> {
             return Err(CONFLICT);
         }
         if src.metadata()?.is_dir() {
-            self.dest.mkdir(to)?;
+            // Build privately, then apply the destination mode bottom-up.
+            self.dest
+                .mkdir(to, settings::Permissions::Static { mode: 0o700 })?;
             for name in self.source.children(from)? {
                 self.copy(
                     &format!("{from}/{name}"),
@@ -445,6 +451,7 @@ impl CopyJob<'_> {
                     depth + 1,
                 )?;
             }
+            storage::set_creation_mode(&self.dest.open(to)?, self.mode)?;
         } else {
             let mut dest = self.dest.create(to)?;
             let mut buf = vec![0; 1024 * 1024];
@@ -456,6 +463,7 @@ impl CopyJob<'_> {
                 dest.write_all(&buf[..n])?;
                 self.tick(n)?;
             }
+            storage::set_creation_mode(&dest, self.mode)?;
             dest.sync_all()?;
         }
         if prior != version(&src)? {
@@ -477,7 +485,9 @@ fn run(app: &App, t: &Transfer) -> Result<()> {
         sid: String::new(),
         name: String::new(),
     };
-    let (dest, _) = t.check(app, &u)?;
+    let (dest, path) = t.check(app, &u)?;
+    let policy = settings::defaults(&app.db())?;
+    let mode = dest.creation_mode(path, policy)?;
     let (source, p) = resolve(app, &u, &t.source, false)?;
     if dest.open(&t.temp()).is_ok() {
         dest.remove(&t.temp())?
@@ -488,6 +498,7 @@ fn run(app: &App, t: &Transfer) -> Result<()> {
         u: &u,
         source,
         dest,
+        mode,
     }
     .copy(p, &t.temp(), 0)?;
     let _write = app.writes.blocking_lock();

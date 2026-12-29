@@ -1842,6 +1842,18 @@ h1 {
   margin-top: 14px;
   padding: 4px;
 }
+.creation-settings {
+  margin-top: 22px;
+}
+.permission-source {
+  grid-template-columns: repeat(2, 1fr);
+}
+.server-settings .permission-folder {
+  margin-top: 16px;
+}
+.server-settings table {
+  margin-top: 12px;
+}
 .upload-limit span {
   display: grid;
   place-items: center;

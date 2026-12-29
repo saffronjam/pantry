@@ -1,3 +1,4 @@
+import { creationPermissions } from "./creation-permissions.mjs";
 import { permissions } from "./permissions.mjs";
 import { uploadRecovery } from "./upload-recovery.mjs";
 import { transferQueue } from "./transfer-queue.mjs";
@@ -1307,6 +1308,7 @@ try {
     "Transfer table, in-flight pause/resume, dismiss and mobile layout passed",
   );
   await transferQueue({ p, btn, click, dir, chooseFiles, myFiles, shot, call });
+  await creationPermissions({ p, btn, click, dir, call, shot });
   hold = true;
   const longName =
     "December recording from the west coast with a very long filename.wav";

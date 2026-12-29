@@ -86,7 +86,7 @@ fn apply_contents(folder: &File, mode: u32, depth: u32) -> Result<()> {
     Ok(())
 }
 
-fn set_mode(file: &File, mode: u32, mask: u32) -> Result<()> {
+pub(super) fn set_mode(file: &File, mode: u32, mask: u32) -> Result<()> {
     let meta = file.metadata()?;
     let old = meta.mode() & 0o7777;
     let new = (old & !mask) | (mode & mask);

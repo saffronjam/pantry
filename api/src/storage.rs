@@ -187,6 +187,23 @@ fn metadata_version(m: &std::fs::Metadata) -> String {
         m.ctime_nsec()
     ))
 }
+fn creation_mode(parent: &File, policy: settings::Permissions) -> Result<u32> {
+    Ok(match policy {
+        settings::Permissions::Parent {} => parent.metadata()?.mode() & 0o777,
+        settings::Permissions::Static { mode } => mode,
+    })
+}
+
+pub fn set_creation_mode(file: &File, folder_mode: u32) -> Result<()> {
+    // The Enter column controls traversal, never execution of uploaded data.
+    let mode = if file.metadata()?.is_dir() {
+        folder_mode
+    } else {
+        folder_mode & 0o666
+    };
+    permissions::set_mode(file, mode, 0o777)
+}
+
 impl Root {
     pub fn access(&self) -> &'static str {
         if self.write { "write" } else { "read" }
@@ -214,16 +231,25 @@ impl Root {
             &self.dir,
             path,
             O::CREATE | O::EXCL | O::WRONLY,
-            Mode::from_raw_mode(0o640),
+            Mode::from_raw_mode(0o600),
         )
     }
     pub fn writer(&self, path: &str) -> Result<File> {
         Self::open_at(&self.dir, path, O::WRONLY, Mode::empty())
     }
-    pub fn mkdir(&self, path: &str) -> Result<()> {
+    pub fn creation_mode(&self, path: &str, policy: settings::Permissions) -> Result<u32> {
+        let parent = self.open(split(path)?.0)?;
+        creation_mode(&parent, policy)
+    }
+
+    pub fn mkdir(&self, path: &str, policy: settings::Permissions) -> Result<()> {
         let (dir, name) = split(path)?;
-        fs::mkdirat(self.open(dir)?, name, Mode::from_raw_mode(0o750))?;
-        Ok(())
+        let parent = self.open(dir)?;
+        let mode = creation_mode(&parent, policy)?;
+        fs::mkdirat(&parent, name, Mode::from_raw_mode(0o700))?;
+        let folder = Self::open_at(&parent, name, O::RDONLY | O::DIRECTORY, Mode::empty())?;
+        // Set the exact requested bits even under a restrictive process umask.
+        permissions::set_mode(&folder, mode, 0o777)
     }
     pub fn rename(&self, from: &str, to: &str) -> Result<()> {
         let (a, b) = split(from)?;
@@ -568,7 +594,7 @@ fn modify(app: &App, u: &User, q: Change) -> Api {
             let (r, p) = resolve(app, u, &q.path, true)?;
             split(p)?;
             if q.action == "mkdir" {
-                r.mkdir(p)?
+                r.mkdir(p, settings::defaults(&tx)?)?
             } else {
                 r.open(p)?;
                 if q.action == "move" {

@@ -9,6 +9,120 @@ import { useDelayed } from "./loading";
 const rights = ["Read", "Write", "Enter"];
 const octal = (mode: number) => mode.toString(8).padStart(3, "0");
 
+export function usePermissionMode(original: number, clearFailure: () => void) {
+  const [draft, setDraft] = useState<{ mode: number; digits: string }>();
+  const { mode, digits } = draft ?? { mode: original, digits: octal(original) };
+  const invalid = !/^[0-7]{3}$/.test(digits)
+    ? "Enter three digits from 0 to 7."
+    : (mode & 0o500) !== 0o500
+      ? "Keep Read and Enter for the owner so Pantry can open this folder."
+      : "";
+  function edit(value: string) {
+    setDraft({
+      digits: value,
+      mode: /^[0-7]{3}$/.test(value) ? parseInt(value, 8) : mode,
+    });
+    clearFailure();
+  }
+  return { original, mode, digits, invalid, edit };
+}
+
+export function PermissionEditor({
+  value,
+  item,
+}: {
+  value: ReturnType<typeof usePermissionMode>;
+  item?: Entry;
+}) {
+  const { original, mode, digits, invalid, edit } = value;
+  return (
+    <>
+      <div className="permission-folder flex items-center gap-3">
+        {item ? (
+          <>
+            <FolderArt color={item.color} />
+            <div className="min-w-0 grow">
+              <div className="truncate font-semibold" title={item.name}>
+                {item.name}
+              </div>
+              <div className="truncate muted text-sm" title={item.parent}>
+                {item.parent}
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="grow">
+            <div className="font-semibold">New folders</div>
+            <div className="muted text-sm">
+              Files use <span className="font-mono">{octal(mode & 0o666)}</span>
+            </div>
+          </div>
+        )}
+        <label className="flex items-center gap-2 text-sm muted">
+          {mode !== original ? (
+            <span className="flex items-center gap-1">
+              {octal(original)}
+              <ArrowRight width={14} height={14} />
+            </span>
+          ) : (
+            "Mode"
+          )}
+          <input
+            aria-label="Octal mode"
+            className="field"
+            inputMode="numeric"
+            maxLength={3}
+            value={digits}
+            aria-invalid={!!invalid}
+            onChange={(e) => edit(e.target.value)}
+          />
+        </label>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Access</th>
+            {rights.map((right) => (
+              <th scope="col" key={right}>
+                {right}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {["Owner", "Group", "Others"].map((role, row) => (
+            <tr key={role}>
+              <th scope="row">
+                {role}
+                {item && row < 2 && (
+                  <span className="muted">
+                    {row === 0 ? item.uid : item.gid}
+                  </span>
+                )}
+              </th>
+              {rights.map((right, column) => {
+                const bit = 0o400 >> (row * 3 + column);
+                return (
+                  <td key={right}>
+                    <label className="list-check">
+                      <input
+                        type="checkbox"
+                        aria-label={role + " " + right.toLowerCase()}
+                        checked={!!(mode & bit)}
+                        onChange={() => edit(octal(mode ^ bit))}
+                      />
+                    </label>
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
 export function Permissions({
   item,
   close,
@@ -21,24 +135,14 @@ export function Permissions({
   saved: () => void;
 }) {
   const original = item.mode & 0o777;
-  const [mode, setMode] = useState(original);
-  const [digits, setDigits] = useState(octal(original));
   const [recursive, setRecursive] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState("");
   const slow = useDelayed(saving || undefined);
-  const invalid = !/^[0-7]{3}$/.test(digits)
-    ? "Enter three digits from 0 to 7."
-    : (mode & 0o500) !== 0o500
-      ? "Keep Read and Enter for the owner so Pantry can open this folder."
-      : "";
+  const editor = usePermissionMode(original, () => setFailure(""));
+  const { invalid, mode } = editor;
   const disabled =
     !item.owned || saving || !!invalid || (!recursive && mode === original);
-  function edit(value: string) {
-    setDigits(value);
-    if (/^[0-7]{3}$/.test(value)) setMode(parseInt(value, 8));
-    setFailure("");
-  }
   async function save() {
     if (disabled) return;
     setSaving(true);
@@ -70,77 +174,7 @@ export function Permissions({
         }}
       >
         <fieldset disabled={saving || !item.owned}>
-          <div className="permission-folder flex items-center gap-3">
-            <FolderArt color={item.color} />
-            <div className="min-w-0 grow">
-              <div className="truncate font-semibold" title={item.name}>
-                {item.name}
-              </div>
-              <div className="truncate muted text-sm" title={item.parent}>
-                {item.parent}
-              </div>
-            </div>
-            <label className="flex items-center gap-2 text-sm muted">
-              {mode !== original ? (
-                <span className="flex items-center gap-1">
-                  {octal(original)}
-                  <ArrowRight width={14} height={14} />
-                </span>
-              ) : (
-                "Mode"
-              )}
-              <input
-                aria-label="Octal mode"
-                className="field"
-                inputMode="numeric"
-                maxLength={3}
-                value={digits}
-                aria-invalid={!!invalid}
-                onChange={(e) => edit(e.target.value)}
-              />
-            </label>
-          </div>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Access</th>
-                {rights.map((right) => (
-                  <th scope="col" key={right}>
-                    {right}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {["Owner", "Group", "Others"].map((role, row) => (
-                <tr key={role}>
-                  <th scope="row">
-                    {role}
-                    {row < 2 && (
-                      <span className="muted">
-                        {row === 0 ? item.uid : item.gid}
-                      </span>
-                    )}
-                  </th>
-                  {rights.map((right, column) => {
-                    const bit = 0o400 >> (row * 3 + column);
-                    return (
-                      <td key={right}>
-                        <label className="list-check">
-                          <input
-                            type="checkbox"
-                            aria-label={role + " " + right.toLowerCase()}
-                            checked={!!(mode & bit)}
-                            onChange={() => edit(octal(mode ^ bit))}
-                          />
-                        </label>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <PermissionEditor value={editor} item={item} />
           {item.owned && (
             <label className="include-contents flex gap-2.5">
               <span className="list-check">

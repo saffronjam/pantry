@@ -1,17 +1,17 @@
 import { useEffect, useState } from "react";
-import { api, describe } from "./api";
+import { api, ceremony, describe, type ServerConfig } from "./api";
+import { PermissionEditor, usePermissionMode } from "./permissions";
+import { Lock } from "pixelarticons/react";
 import { Modal } from "./controls";
 import { useDelayed } from "./loading";
 
-type Settings = { concurrentUploads: number };
-
-export function useUploadLimit(
-  initial: number,
+export function useServerSettings(
+  initial: ServerConfig,
   open: boolean,
   pending: boolean,
 ) {
-  const [limit, changeLimit] = useState(initial);
-  useEffect(() => changeLimit(initial), [initial]);
+  const [config, changeConfig] = useState(initial);
+  useEffect(() => changeConfig(initial), [initial]);
   useEffect(() => {
     if (!pending && !open) return;
     // Keep an existing queue in step with edits in another tab or account.
@@ -20,12 +20,12 @@ export function useUploadLimit(
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
-        const settings = await api<Settings>(
+        const settings = await api<ServerConfig>(
           "server-settings",
           undefined,
           request.signal,
         );
-        if (!request.signal.aborted) changeLimit(settings.concurrentUploads);
+        if (!request.signal.aborted) changeConfig(settings);
       } catch {
         // Keep the last confirmed value if a background refresh fails.
       }
@@ -37,32 +37,51 @@ export function useUploadLimit(
       clearTimeout(timer);
     };
   }, [open, pending]);
-  return { limit, changeLimit };
+  return { config, changeConfig };
 }
 
 export function ServerSettings({
-  limit,
+  config,
   save,
   close,
 }: {
-  limit: number;
-  save: (value: number) => void;
+  config: ServerConfig;
+  save: (value: ServerConfig) => void;
   close: () => void;
 }) {
   const [choice, setChoice] = useState<number>();
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState("");
   const slow = useDelayed(saving || undefined);
+  const { concurrentUploads: limit, defaultPermissions: policy } = config;
+  const [selected, select] = useState<"static" | "parent">();
+  const source = selected ?? policy.source;
+  const editor = usePermissionMode(
+    policy.source === "static" ? policy.mode : 0o750,
+    () => setFailure(""),
+  );
+  const invalid = source === "static" ? editor.invalid : "";
+  const changed =
+    source !== policy.source ||
+    (source === "static" &&
+      policy.source === "static" &&
+      editor.mode !== policy.mode);
   const value = choice ?? limit;
+  const disabled = saving || !!invalid || (!changed && value === limit);
   async function submit() {
-    if (saving || value === limit) return;
+    if (disabled) return;
     setSaving(true);
     setFailure("");
     try {
-      const confirmed = await api<Settings>("server-settings", {
-        concurrentUploads: value,
-      });
-      save(confirmed.concurrentUploads);
+      const changes: Partial<ServerConfig> = {};
+      if (value !== limit) changes.concurrentUploads = value;
+      if (changed) {
+        changes.defaultPermissions =
+          source === "parent" ? { source } : { source, mode: editor.mode };
+        await ceremony({ kind: "verify" });
+      }
+      const confirmed = await api<ServerConfig>("server-settings", changes);
+      save(confirmed);
       close();
     } catch (e) {
       setFailure(describe(e));
@@ -72,6 +91,7 @@ export function ServerSettings({
   return (
     <Modal title="Server settings" close={close} busy={saving} focusTitle>
       <form
+        className="permissions server-settings"
         aria-busy={saving}
         onSubmit={(event) => {
           event.preventDefault();
@@ -102,11 +122,46 @@ export function ServerSettings({
             ))}
           </div>
         </fieldset>
-        {failure && (
-          <p className="mt-4 danger" role="alert">
-            {failure}
+        <fieldset className="creation-settings" disabled={saving}>
+          <legend className="font-semibold">Default permissions</legend>
+          <p className="muted text-sm mt-1">
+            For new folders and files in all writable locations.
           </p>
-        )}
+          <div className="upload-limit permission-source">
+            {(["static", "parent"] as const).map((option) => (
+              <label key={option}>
+                <input
+                  type="radio"
+                  name="permissions"
+                  className="sr-only"
+                  checked={source === option}
+                  onChange={() => {
+                    select(option);
+                    setFailure("");
+                  }}
+                />
+                <span>{option === "static" ? "Static" : "Parent"}</span>
+              </label>
+            ))}
+          </div>
+          {source === "static" ? (
+            <PermissionEditor value={editor} />
+          ) : (
+            <p className="muted text-sm mt-4">
+              New folders match their parent. Files inherit its read and write
+              permissions.
+            </p>
+          )}
+        </fieldset>
+        {invalid || failure ? (
+          <p className="mt-4 danger" role="alert">
+            {invalid || failure}
+          </p>
+        ) : source === "static" && (editor.mode & 0o002) !== 0 ? (
+          <p className="mt-4 danger">
+            Other users on the server will have write access.
+          </p>
+        ) : null}
         <footer className="flex items-center justify-end gap-2 mt-6">
           <button
             type="button"
@@ -116,11 +171,8 @@ export function ServerSettings({
           >
             Cancel
           </button>
-          <button
-            className="primary"
-            type="submit"
-            disabled={saving || limit === value}
-          >
+          <button className="primary" type="submit" disabled={disabled}>
+            {changed && <Lock width={16} height={16} />}
             {slow ? <span role="status">Saving…</span> : "Save"}
           </button>
         </footer>
