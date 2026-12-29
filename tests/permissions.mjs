@@ -24,7 +24,8 @@ export async function permissions({ p, btn, click, dir, call, shot }) {
     [{ path: "media" }, 403],
     [{ path: "media/.pantry" }, 400],
     [{ path: "media/inaccessible" }, 403],
-    [{ path: parent + "/invoice.txt" }, 400],
+    [{ path: parent + "/invoice.txt", recursive: true }, 400],
+    [{ path: parent + "/invoice.txt", mode: 0o040 }, 400],
     [{ mode: 0o4755 }, 400],
     [{ mode: 0o000 }, 400],
   ])
@@ -119,5 +120,144 @@ export async function permissions({ p, btn, click, dir, call, shot }) {
   assert.equal(reuse.status, 428);
   console.log(
     "Folder permissions, delayed save, recursive access and stale edits passed",
+  );
+}
+
+export async function batchPermissions({ p, btn, click, dir, call, shot }) {
+  const parent = "media/Documents";
+  const invoice = "invoice.txt";
+  const copy = "invoice (copy).txt";
+  const local = (name) => dir + "/" + parent + "/" + name;
+  const mode = (name) => statSync(local(name)).mode & 0o777;
+  const dialog = p.getByRole("dialog", { name: "Edit permissions" });
+  const action = p.getByRole("menuitem", { name: "Edit permissions" });
+  const digits = dialog.getByLabel("Octal mode");
+  const save = btn("Save permissions");
+  const select = (name) =>
+    btn("Open " + name).click({ modifiers: ["Control"] });
+  const clear = async () => {
+    if (await btn("Clear selection").count()) await click("Clear selection");
+  };
+  const submit = async () => {
+    await save.click();
+    await dialog.waitFor({ state: "detached" });
+    await clear();
+  };
+  await clear();
+  await click("Actions for " + invoice);
+  await p.getByRole("menuitem", { name: "File details" }).waitFor();
+  assert.equal(await action.count(), 1);
+  await action.click();
+  assert.equal(await digits.inputValue(), "640");
+  assert.equal(
+    await dialog.getByLabel("Include subfolders and files").count(),
+    0,
+  );
+  assert.equal(await dialog.getByLabel("Others enter").count(), 0);
+  await digits.fill("040");
+  assert(await save.isDisabled());
+  await digits.fill("640");
+  await dialog.getByLabel("Owner execute").check();
+  assert.equal(await digits.inputValue(), "740");
+  await shot("file-permissions");
+  await submit();
+  assert.equal(mode(invoice), 0o740);
+
+  const { items } = (await call(p, "files?path=" + parent)).data;
+  const target = (name) => {
+    const { id, version } = items.find((item) => item.name === name);
+    return { path: id, version };
+  };
+  const files = [target(invoice), target(copy)];
+  const post = (body) =>
+    call(p, "permissions", "POST", { mode: 0o755, items: files, ...body });
+  for (const [body, status] of [
+    [{}, 428],
+    [{ items: [] }, 400],
+    [{ items: [files[0], target("Archive")] }, 400],
+    [{ items: [files[0], files[0]] }, 400],
+    [
+      { items: [files[0], { path: "backups/test.txt", version: "stale" }] },
+      403,
+    ],
+    [{ recursive: true }, 400],
+    [{ mask: 0o1777 }, 400],
+    [{ mode: 0o4755 }, 400],
+  ])
+    assert.equal((await post(body)).status, status);
+  await select(invoice);
+  await select("Archive");
+  await click("Actions for " + invoice);
+  await p.getByRole("menuitem", { name: "Download ZIP" }).waitFor();
+  assert.equal(await action.count(), 0);
+  await p.keyboard.press("Escape");
+  assert.equal(await btn("Edit permissions").count(), 0);
+  await clear();
+
+  await select(invoice);
+  await select(copy);
+  await btn("Open " + invoice).click({ button: "right" });
+  await action.click();
+  await dialog.getByText("2 files", { exact: true }).waitFor();
+  const mixed = dialog.getByLabel("Owner execute");
+  assert(await mixed.evaluate((el) => el.indeterminate));
+  assert.equal(await digits.inputValue(), "");
+  await mixed.click();
+  assert.equal(await digits.inputValue(), "740");
+  await mixed.click();
+  assert.equal(await digits.inputValue(), "640");
+  await mixed.click();
+  assert(await mixed.evaluate((el) => el.indeterminate));
+  assert(await save.isDisabled());
+  await dialog.getByLabel("Others read").check();
+  assert(await mixed.evaluate((el) => el.indeterminate));
+  await shot("batch-files");
+  await submit();
+  assert.equal(mode(invoice), 0o744);
+  assert.equal(mode(copy), 0o644);
+  assert.equal(mode("invoice (copy 2).txt"), 0o640);
+
+  await select(invoice);
+  await select(copy);
+  await click("Actions for " + copy);
+  await action.click();
+  await digits.fill("644");
+  assert.equal(await mixed.evaluate((el) => el.indeterminate), false);
+  chmodSync(local(copy), 0o600);
+  await save.click();
+  await dialog
+    .getByRole("alert")
+    .getByText(/changed/i)
+    .waitFor();
+  assert.equal(mode(invoice), 0o744);
+  assert.equal(mode(copy), 0o600);
+  await click("Cancel");
+  await clear();
+  await select(copy);
+  await select(invoice);
+  await click("Edit permissions");
+  await digits.fill("644");
+  await submit();
+  assert.equal(mode(invoice), 0o644);
+  assert.equal(mode(copy), 0o644);
+
+  await select("On disk");
+  await select("Archive");
+  await click("Actions for Archive");
+  await action.click();
+  await dialog.getByText("2 folders", { exact: true }).waitFor();
+  await digits.fill("755");
+  await dialog.getByLabel("Include subfolders and files").check();
+  assert(await dialog.getByLabel("Owner enter").isChecked());
+  await p.setViewportSize({ width: 320, height: 560 });
+  assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await shot("batch-folders");
+  await p.setViewportSize({ width: 1344, height: 824 });
+  await submit();
+  assert.equal(mode("Archive"), 0o755);
+  assert.equal(mode("On disk"), 0o755);
+  assert.equal(mode("On disk/Nested/plan.txt"), 0o644);
+  console.log(
+    "File modes, batch edits, mixed selections and stale batches passed",
   );
 }

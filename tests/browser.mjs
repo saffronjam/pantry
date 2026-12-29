@@ -1,5 +1,5 @@
 import { creationPermissions } from "./creation-permissions.mjs";
-import { permissions } from "./permissions.mjs";
+import { permissions, batchPermissions } from "./permissions.mjs";
 import { uploadRecovery } from "./upload-recovery.mjs";
 import { transferQueue } from "./transfer-queue.mjs";
 import { checkShellUpdate } from "./upgrade.mjs";
@@ -970,7 +970,7 @@ try {
   if (await btn("Clear selection").count()) await click("Clear selection");
   await click("Actions for Bakery.json");
   await menuItem("Rename").waitFor();
-  assert.equal(await menuItem("Edit permissions").count(), 0);
+  assert.equal(await menuItem("Edit permissions").count(), 1);
   assert.deepEqual(
     await p.getByRole("menuitem").allTextContents(),
     contextList,
@@ -1046,6 +1046,7 @@ try {
   console.log(
     "Drop prompt, duplicate and concurrent uploads preserved all file contents",
   );
+  await batchPermissions({ p, btn, click, dir, call, shot });
   // Keep the two marquee targets adjacent even if uploads span several seconds.
   for (const copy of ["invoice (copy).txt", "invoice (copy 2).txt"])
     utimesSync(dir + "/media/Documents/" + copy, now - 60, now - 60);

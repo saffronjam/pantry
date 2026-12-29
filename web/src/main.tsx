@@ -219,6 +219,16 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
       ? selected[0]
       : undefined;
   const canEdit = selected.every((f) => writable(f.parent));
+  const canEditPermissions =
+    canEdit &&
+    selected.every(
+      (f) =>
+        !f.trash && (f.kind === "folder") === (selected[0].kind === "folder"),
+    );
+  function editPermissions() {
+    setNotice(undefined);
+    setPrompt({ mode: "permissions", items: selected });
+  }
   const index = files.findIndex((f) => f.id === preview);
   const active = files[index];
   const error = (err: unknown) =>
@@ -511,6 +521,12 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
                     <Choice context={context} onClick={() => choose("move")}>
                       <Folder />
                       Move to…
+                    </Choice>
+                  )}
+                  {canEditPermissions && (
+                    <Choice context={context} onClick={editPermissions}>
+                      <Lock />
+                      Edit permissions
                     </Choice>
                   )}
                 </>
@@ -1239,6 +1255,16 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
                   <Copy />
                 </button>
               )}
+              {canEditPermissions && (
+                <button
+                  className="tool"
+                  aria-label="Edit permissions"
+                  title="Edit permissions"
+                  onClick={editPermissions}
+                >
+                  <Lock />
+                </button>
+              )}
               {canEdit && (
                 <button
                   className="tool"
@@ -1264,7 +1290,7 @@ function App({ me, refresh }: { me: Me; refresh: () => void }) {
       </div>
       {prompt?.mode === "permissions" ? (
         <Permissions
-          item={prompt.item}
+          items={prompt.items}
           close={() => setPrompt(undefined)}
           refresh={reload}
           saved={() => {

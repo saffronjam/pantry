@@ -2378,6 +2378,11 @@ h1 {
   box-shadow: var(--elevated);
   z-index: 15;
 }
+@media (max-width: 360px) {
+  .selection-bar {
+    gap: 4px;
+  }
+}
 .selection-bar .tool svg {
   width: 17px;
   height: 17px;
@@ -2603,7 +2608,7 @@ body:has(.drag-preview) .app * {
   overflow-y: auto;
   padding-inline: clamp(14px, 4vw, 24px);
 }
-.permission-folder .folder-art {
+.permission-target .folder-art {
   width: 40px;
 }
 .permissions .field {
@@ -2613,6 +2618,13 @@ body:has(.drag-preview) .app * {
   text-align: center;
   font: 550 15px var(--mono);
   letter-spacing: 0.06em;
+}
+.permission-target .field::placeholder {
+  color: var(--secondary);
+  font:
+    500 13px Geist,
+    sans-serif;
+  letter-spacing: 0;
 }
 .permissions .field:focus {
   outline: none;

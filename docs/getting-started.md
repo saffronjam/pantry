@@ -41,7 +41,7 @@ Reloading or closing the tab clears the browser's queue. Add any pending files a
 
 Admins can choose **Settings → Server settings → Concurrent uploads**. The server allows three simultaneous uploads by default. Choose a limit from one to six for everyone. Lowering the limit leaves uploads in progress intact.
 
-## Folder permissions
+## File and folder permissions
 
 Admins can choose **Settings → Server settings → Default permissions** for all users and writable locations. Choose a mode and verify the change with your passkey.
 
@@ -50,15 +50,17 @@ Admins can choose **Settings → Server settings → Default permissions** for a
 
 Both modes apply to new folders, uploads and copies. Files take only the read and write bits. The setting does not change ownership, existing items, moves or restores.
 
-### Change an existing folder
+### Change existing permissions
 
-Right-click a folder or open **…** and choose **Edit permissions**. The numbers next to Owner and Group are the server’s user and group IDs. **Folder details** and **File details** also show these IDs and the current mode.
+Right-click an item or open **…** and choose **Edit permissions**. To edit several items at once, select only files or only folders. You can also use the lock button in the selection bar.
 
-Use the checkboxes or enter a three-digit octal mode. An app that runs as a different user outside the folder’s group needs **Read** and **Enter** under **Others** to browse the folder. For example, changing `750` to `755` lets other local users browse without granting write access.
+Use the checkboxes or enter a three-digit octal mode. **Execute** lets a file run as a program. **Enter** lets a user access items inside a folder. An app outside the owner’s group typically needs **Others** to have **Read** and **Enter** on folders (`755`) and **Read** on files (`644`).
 
-By default, only the selected folder changes. **Include subfolders and files** copies the Group and Others settings to existing subfolders and their read and write settings to files. Files keep their execute bits. With `755`, a typical Pantry upload changes from `640` to `644`. Each item keeps its owner and group.
+A dash means the selected items have different settings for that permission. Leave it unchanged to preserve the differences, or click to cycle through on, off and unchanged. Typing a mode sets all nine permissions for every selected item.
 
-Choose **Save permissions** and verify with your passkey. Pantry needs to own the folder and your account needs write access to the location. If an item blocks a recursive change, earlier changes can remain in effect. Check the affected items before retrying.
+**Include subfolders and files** also copies Group and Others settings to subfolders and their read and write settings to files. Files keep their execute bits. Each item keeps its owner and group. **Folder details** and **File details** show the numeric user and group IDs and current mode.
+
+Choose **Save permissions** and verify once with your passkey. Pantry needs to own each selected item and your account needs write access to its location. If an error interrupts a batch or recursive change, earlier changes can remain in effect. Check the affected items before retrying.
 
 ## Storage and Trash
 

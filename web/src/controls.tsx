@@ -92,7 +92,7 @@ export function Choice({
 export const Divider = Menu.Separator;
 export type PromptState =
   | { mode: "new" | "rename" | "info" | "delete"; item?: Entry }
-  | { mode: "permissions"; item: Entry }
+  | { mode: "permissions"; items: Entry[]; item?: never }
   | { mode: "trash"; items: Entry[]; item?: never };
 function detailsLabel(item?: Entry) {
   return item?.kind === "folder" ? "Folder details" : "File details";
@@ -171,10 +171,10 @@ export function FileActions({
               Rename
             </Choice>
           )}
-          {folder && !readOnly && (
+          {!readOnly && (
             <Choice
               context={context}
-              onClick={() => prompt({ mode: "permissions", item: entry })}
+              onClick={() => prompt({ mode: "permissions", items: [entry] })}
             >
               <Lock />
               Edit permissions
