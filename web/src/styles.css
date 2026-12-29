@@ -2492,7 +2492,7 @@ body:has(.drag-preview) .app * {
 .permissions table {
   width: 100%;
   table-layout: fixed;
-  margin: 20px 0 12px;
+  margin-top: 20px;
 }
 .permissions th {
   font-weight: 500;

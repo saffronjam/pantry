@@ -141,9 +141,6 @@ export function Permissions({
               ))}
             </tbody>
           </table>
-          <p className="muted text-sm">
-            To browse a folder, apps need both Read and Enter.
-          </p>
           {item.owned && (
             <label className="include-contents flex gap-2.5">
               <span className="list-check">
