@@ -29,6 +29,8 @@ struct Begin {
     size: u64,
     #[serde(default)]
     version: String,
+    #[serde(default, rename = "uploadKey")]
+    upload_key: Option<String>,
 }
 struct Transfer {
     id: String,
@@ -48,8 +50,8 @@ fn copy_path(dest: &str, n: usize) -> Result<String> {
     Ok(format!("{parent}/{copy}"))
 }
 
-fn find(db: &Connection, id: &str) -> Result<Transfer> {
-    Ok(db.query_row(
+fn find(db: &Connection, id: &str) -> rusqlite::Result<Transfer> {
+    db.query_row(
         "SELECT id,owner,source,dest,size,offset,status,epoch,version FROM transfers WHERE id=?1",
         [id],
         |r| {
@@ -65,7 +67,7 @@ fn find(db: &Connection, id: &str) -> Result<Transfer> {
                 version: r.get(8)?,
             })
         },
-    )?)
+    )
 }
 impl Transfer {
     fn temp(&self) -> String {
@@ -101,6 +103,11 @@ impl Transfer {
         }
     }
     fn complete(&self, app: &App, u: &User) -> Result<()> {
+        // Empty uploads have no final PATCH to sync their staging file.
+        if self.source.is_empty() && self.size == 0 {
+            let (r, _) = self.check(app, u)?;
+            r.writer(&self.temp())?.sync_data()?;
+        }
         let dest = self.publish(app, u)?;
         // Directory copies have no upfront size. Their byte count comes from tick().
         app.db().execute(
@@ -170,9 +177,11 @@ async fn list(
         if resolve(&app, &u, &dest, true).is_ok()
             && (source.is_empty() || resolve(&app, &u, &source, false).is_ok())
         {
+            let id: String = row.get(0)?;
+            let offset = app.uploads.offset(&id, row.get::<_, i64>(4)? as u64);
             out.push(json!({
-                "id":row.get::<_,String>(0)?, "source":source, "dest":dest,
-                "size":row.get::<_,i64>(3)?, "offset":row.get::<_,i64>(4)?,
+                "id":id, "source":source, "dest":dest,
+                "size":row.get::<_,i64>(3)?, "offset":offset,
                 "status":row.get::<_,String>(5)?, "version":row.get::<_,String>(6)?
             }));
         }
@@ -195,6 +204,9 @@ async fn create(
     if p.is_empty() {
         return Err(DENIED);
     }
+    if q.version.len() > 256 || q.size > i64::MAX as u64 {
+        return Err(BAD);
+    }
     if !q.source.is_empty() && r.open(p).is_ok() {
         return Err(CONFLICT);
     }
@@ -202,8 +214,31 @@ async fn create(
     if !r.open(parent)?.metadata()?.is_dir() {
         return Err(BAD);
     }
+    // A lost response to POST can be retried, including zero-byte uploads
+    // that may already have been published under a collision-free name.
+    let id = if let Some(key) = &q.upload_key {
+        if key.is_empty() || key.len() > 128 || !q.source.is_empty() {
+            return Err(BAD);
+        }
+        let id = hash(&serde_json::to_string(&(
+            &u.id, u.epoch, key, &q.dest, q.size, &q.version,
+        ))?);
+        let existing = find(&app.db(), &id).optional()?;
+        if let Some(existing) = existing {
+            existing.check(&app, &u)?;
+            if existing.size == 0 && existing.status != "done" {
+                existing.complete(&app, &u)?;
+            }
+            return Ok(Json(
+                json!({"id":id, "offset":app.uploads.offset(&id, existing.offset)}),
+            ));
+        }
+        id
+    } else {
+        token()
+    };
     let mut t = Transfer {
-        id: token(),
+        id,
         owner: u.id.clone(),
         source: q.source,
         dest: q.dest,
@@ -213,9 +248,6 @@ async fn create(
         epoch: u.epoch,
         version: q.version,
     };
-    if t.version.len() > 256 || t.size > i64::MAX as u64 {
-        return Err(BAD);
-    }
     if !t.source.is_empty() {
         if t.dest.starts_with(&format!("{}/", t.source)) {
             return Err(BAD);
@@ -233,7 +265,10 @@ async fn create(
         t.version = version(&file)?;
         t.status = "queued".into();
     }
-    app.db().execute(
+    if t.source.is_empty() {
+        r.create(&t.temp())?;
+    }
+    let inserted = app.db().execute(
         "INSERT INTO transfers VALUES(?1,?2,?3,?4,?5,0,?6,?7,?8,?9)",
         params![
             t.id,
@@ -246,14 +281,17 @@ async fn create(
             t.epoch,
             t.version
         ],
-    )?;
-    if t.source.is_empty() {
-        r.create(&t.temp())?;
-        if t.size == 0 {
-            t.complete(&app, &u)?;
+    );
+    if let Err(e) = inserted {
+        if t.source.is_empty() {
+            let _ = r.remove(&t.temp());
         }
+        return Err(e.into());
     }
-    Ok(Json(json!({"id":t.id})))
+    if t.source.is_empty() && t.size == 0 {
+        t.complete(&app, &u)?;
+    }
+    Ok(Json(json!({"id":t.id,"offset":0})))
 }
 fn progress(t: &Transfer, code: u16) -> Response {
     Response::builder()
@@ -269,10 +307,14 @@ async fn offset(
     Extension(u): Extension<User>,
     Path(id): Path<String>,
 ) -> Result<Response> {
-    let t = find(&app.db(), &id)?;
+    let mut t = find(&app.db(), &id)?;
     t.check(&app, &u)?;
+    t.offset = app.uploads.offset(&id, t.offset);
     Ok(progress(&t, 200))
 }
+
+const CHECKPOINT: u64 = 64 * 1024 * 1024;
+
 async fn append(
     State(app): State<App>,
     Extension(u): Extension<User>,
@@ -280,49 +322,71 @@ async fn append(
     h: HeaderMap,
     request: Request,
 ) -> Result<Response> {
-    let _slot = app.uploads.acquire().await;
-    let bytes = Bytes::from_request(request, &app)
-        .await
-        .map_err(|e| Error(e.status(), "Cannot read upload chunk"))?;
-    let _write = app.writes.lock().await;
-    let mut t = find(&app.db(), &id)?;
-    let (r, _) = t.check(&app, &u)?;
     let offset = h
         .get("upload-offset")
         .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
         .ok_or(BAD)?;
     if h.get("content-type")
         .is_none_or(|v| v != "application/offset+octet-stream")
-        || bytes.is_empty()
     {
         return Err(BAD);
     }
-    if t.status != "upload" || t.offset != offset || offset + bytes.len() as u64 > t.size {
-        return Err(CONFLICT);
+    let buffered = h.get("upload-mode").is_some_and(|v| v == "buffered");
+    let slot = app.uploads.acquire().await;
+    let bytes = Bytes::from_request(request, &app)
+        .await
+        .map_err(|e| Error(e.status(), "Cannot read upload chunk"))?;
+    if bytes.is_empty() {
+        return Err(BAD);
     }
-    let mut f = r.writer(&t.temp())?;
-    let end = tokio::task::spawn_blocking(move || -> std::io::Result<u64> {
-        if f.metadata()?.len() < offset {
-            return Err(std::io::Error::other("Incomplete staging file"));
+    // Hold the lock through the offset update even if the HTTP client
+    // goes away. A retry or cancellation must never race a detached write.
+    let guard = app.writes.clone().lock_owned().await;
+    drop(slot);
+    tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        let mut t = find(&app.db(), &id)?;
+        let (r, _) = t.check(&app, &u)?;
+        if t.status != "upload"
+            || offset != app.uploads.offset(&id, t.offset)
+            || offset > t.size
+            || bytes.len() as u64 > t.size - offset
+        {
+            return Err(CONFLICT);
         }
-        f.set_len(offset)?;
+        let end = offset + bytes.len() as u64;
+        let mut f = r.writer(&t.temp())?;
+        let length = f.metadata()?.len();
+        if length < offset {
+            return Err(Error(StatusCode::CONFLICT, "Incomplete staging file"));
+        }
+        // Only a checkpoint is authoritative after a restart. Discard any
+        // tail left by an interrupted write before replacing it.
+        if length > offset {
+            f.set_len(offset)?;
+        }
         f.seek(SeekFrom::Start(offset))?;
         f.write_all(&bytes)?;
-        f.sync_data()?;
-        Ok(offset + bytes.len() as u64)
+        if !buffered || end == t.size || end - t.offset >= CHECKPOINT {
+            f.sync_data()?;
+            if end == t.size {
+                t.offset = end;
+                t.complete(&app, &u)?;
+            } else {
+                app.db().execute(
+                    "UPDATE transfers SET offset=?1,updated=?2 WHERE id=?3",
+                    params![end as i64, now(), id],
+                )?;
+            }
+            app.uploads.forget(&id);
+        } else {
+            app.uploads.buffered(&id, end);
+        }
+        t.offset = end;
+        Ok(progress(&t, 204))
     })
     .await
-    .map_err(|_| INTERNAL)??;
-    t.offset = end;
-    if end == t.size {
-        t.complete(&app, &u)?
-    } else {
-        app.db().execute(
-            "UPDATE transfers SET offset=?1,updated=?2 WHERE id=?3",
-            params![end as i64, now(), id],
-        )?;
-    }
-    Ok(progress(&t, 204))
+    .map_err(|_| INTERNAL)?
 }
 async fn cancel(
     State(app): State<App>,
@@ -334,6 +398,7 @@ async fn cancel(
     let (r, _) = t.check(&app, &u)?;
     app.db()
         .execute("DELETE FROM transfers WHERE id=?1", [&id])?;
+    app.uploads.forget(&id);
     if t.status != "done" && t.status != "running" && r.open(&t.temp()).is_ok() {
         r.remove(&t.temp())?
     }

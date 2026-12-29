@@ -35,7 +35,9 @@ Folder URLs work with bookmarks, reload and browser history. Use **Ctrl K** to s
 
 Open **Transfers** to see active files first, followed by pending files and any paused or failed transfers. Collapse a section to reach the completed history at the bottom. Each page holds up to 200 completed transfers.
 
-You can cancel a pending file or pause an active upload. Keep the tab open for files waiting to start. After a reload, drop those files again. For a partially uploaded file, choose **Resume** and pick the original file. A new drop always starts a separate upload.
+You can cancel a pending file or pause an active upload. If the connection drops, keep the tab open. Pantry shows **Reconnecting…**, holds the queue and resumes automatically when the server responds. After a server restart, the browser resends any data since the last saved checkpoint.
+
+Reloading or closing the tab clears the browser's queue. Add any pending files again. For a partially uploaded file, choose **Resume** and pick the original file. A new drop always starts a separate upload.
 
 Admins can choose **Settings → Server settings → Concurrent uploads**. The server allows three simultaneous uploads by default. Choose a limit from one to six for everyone. Lowering the limit leaves uploads in progress intact.
 

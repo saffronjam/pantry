@@ -59,6 +59,8 @@ The `Z` mounts relabel these example directories for private container use on SE
 
 Terminate HTTPS at your reverse proxy, preserve the original Host header and restrict access to your network. Keep the backend port private. Allow range requests and 4 MiB upload chunks. Use `GET /health` for readiness. Limit access to the first startup logs and [create the first account](getting-started.md).
 
+The browser can send one chunk ahead while Pantry writes the previous chunk. Pantry saves a checkpoint every 64 MiB by syncing the staging file before recording its offset in SQLite. It also syncs the last chunk before making the file visible. If Pantry restarts, uploads resume from the last saved checkpoint. No filesystem-specific configuration is required.
+
 For Kubernetes, use [the base](../deploy/kubernetes/base) in an overlay. Supply the `pantry-config` ConfigMap with a `pantry.toml` entry, bind the location volumes, ensure UID 1000 can write the data volume and configure ingress, image access and backups. Keep one replica with Recreate updates.
 
 ## Thumbnails

@@ -24,7 +24,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { api, request, expired, base, describe } from "./api";
+import { api, request, describe } from "./api";
+import { sendFile } from "./upload";
 import { formatSize } from "./files";
 type Job = {
   id: string;
@@ -42,40 +43,6 @@ type TransferPage = {
   pages: number;
 };
 
-// Fetch only reports completed chunks. Show actual browser upload events between acknowledgements.
-function sendChunk(
-  path: string,
-  blob: Blob,
-  offset: number,
-  signal: AbortSignal,
-  progress: (bytes: number) => void,
-) {
-  return new Promise<void>((resolve, reject) => {
-    signal.throwIfAborted();
-    const xhr = new XMLHttpRequest();
-    const abort = () => xhr.abort();
-    xhr.open("PATCH", base + path);
-    xhr.setRequestHeader("X-Pantry", "1");
-    xhr.setRequestHeader("Content-Type", "application/offset+octet-stream");
-    xhr.setRequestHeader("Upload-Offset", String(offset));
-    xhr.upload.onprogress = (e) => progress(offset + e.loaded);
-    xhr.onload = () => {
-      if (xhr.status === 401) expired();
-      if (
-        xhr.status === 204 &&
-        Number(xhr.getResponseHeader("Upload-Offset")) === offset + blob.size
-      )
-        resolve();
-      else reject(new Error("Upload interrupted. Check Transfers to resume."));
-    };
-    xhr.onerror = () =>
-      reject(new Error("Connection interrupted. Resume in Transfers."));
-    xhr.onabort = () => reject(new DOMException("Paused", "AbortError"));
-    xhr.onloadend = () => signal.removeEventListener("abort", abort);
-    signal.addEventListener("abort", abort, { once: true });
-    xhr.send(blob);
-  });
-}
 const copying = (j: Job) => j.status === "running" || j.status === "queued";
 
 type UploadItem = {
@@ -168,17 +135,15 @@ const WaitingUpload = memo(function WaitingUpload({
       </td>
       <td>
         <div className="job-actions">
-          {!item.started && (
-            <button
-              type="button"
-              className="tool"
-              title="Cancel"
-              aria-label={"Cancel " + item.name}
-              onClick={() => cancel(item.key)}
-            >
-              <Close />
-            </button>
-          )}
+          <button
+            type="button"
+            className="tool"
+            title="Cancel"
+            aria-label={"Cancel " + item.name}
+            onClick={() => cancel(item.key)}
+          >
+            <Close />
+          </button>
         </div>
       </td>
     </tr>
@@ -358,7 +323,13 @@ function progress(bytes: number, size: number, done = false) {
   return done ? 100 : size ? Math.min(99, Math.floor((100 * bytes) / size)) : 0;
 }
 
-function UploadToast({ items }: { items: UploadItem[] }) {
+function UploadToast({
+  items,
+  reconnecting,
+}: {
+  items: UploadItem[];
+  reconnecting: boolean;
+}) {
   const [expanded, setExpanded] = useState(false);
   const visible = useDelayed(true);
   if (!visible) return null;
@@ -371,6 +342,11 @@ function UploadToast({ items }: { items: UploadItem[] }) {
     : "Uploading ‘" + items[0].name + "’";
   return (
     <section className="upload-toast" aria-label="Upload progress">
+      {reconnecting && (
+        <div role="status" className="px-4 pt-3">
+          Reconnecting…
+        </div>
+      )}
       {multiple && expanded && (
         <ul aria-label="Files">
           {items.map((item) => {
@@ -432,12 +408,19 @@ export function useTransfers(
     settingsOpen,
     queue.some((item) => !item.started),
   );
-  const [scheduler] = useState(() => new UploadQueue(initialLimit));
+  const [reconnecting, setReconnecting] = useState(false);
+  const [scheduler] = useState(
+    () => new UploadQueue(initialLimit, setReconnecting),
+  );
   useEffect(() => scheduler.setLimit(limit), [scheduler, limit]);
+  const controllers = useRef(new Map<string, AbortController>());
   const cancelPending = useCallback(
     (key: string) => {
       // The sender may already have taken the file since this row was drawn.
-      if (!scheduler.cancel(key)) return;
+      if (!scheduler.cancel(key)) {
+        controllers.current.get(key)?.abort();
+        return;
+      }
       setQueue((prev) => {
         const next = prev.filter((item) => item.key !== key);
         return next.some((item) => !item.done) ? next : [];
@@ -445,7 +428,6 @@ export function useTransfers(
     },
     [scheduler],
   );
-  const controllers = useRef(new Map<string, AbortController>());
   const originals = useRef(new Map<string, File>());
   const sequence = useRef(0);
   const [session] = useState(() => new AbortController());
@@ -458,24 +440,27 @@ export function useTransfers(
     },
     [notify],
   );
-  const update = useCallback(async () => {
-    const serial = ++sequence.current;
-    try {
-      const data = await api<TransferPage>(
-        "transfers?page=" + requestedPage.current,
-        undefined,
-        session.signal,
-      );
-      if (serial === sequence.current) {
-        requestedPage.current = data.page;
-        setListing(data);
-        setProblem("");
+  const update = useCallback(
+    async (signal = session.signal) => {
+      const serial = ++sequence.current;
+      try {
+        const data = await api<TransferPage>(
+          "transfers?page=" + requestedPage.current,
+          undefined,
+          signal,
+        );
+        if (serial === sequence.current) {
+          requestedPage.current = data.page;
+          setListing(data);
+          setProblem("");
+        }
+        return data.jobs;
+      } finally {
+        if (serial === sequence.current) setChangingPage(false);
       }
-      return data.jobs;
-    } finally {
-      if (serial === sequence.current) setChangingPage(false);
-    }
-  }, [session]);
+    },
+    [session],
+  );
   function changePage(page: number) {
     requestedPage.current = page;
     setChangingPage(true);
@@ -521,24 +506,33 @@ export function useTransfers(
       (job.version !== version || file.name !== job.dest.split("/").at(-1))
     )
       throw new Error("Choose the original file to resume.");
-    const id =
-      job?.id ??
-      (
-        await api<{ id: string }>(
-          "transfers",
-          {
-            dest,
-            size: file.size,
-            version,
-          },
-          session.signal,
-        )
-      ).id;
+    const ctl = new AbortController();
+    const signal = AbortSignal.any([session.signal, ctl.signal]);
+    controllers.current.set(key, ctl);
+    let initial: { id: string; offset?: number };
+    try {
+      initial = job
+        ? { id: job.id }
+        : await scheduler.retry(signal, () =>
+            api<{ id: string; offset: number }>(
+              "transfers",
+              {
+                dest,
+                size: file.size,
+                version,
+                uploadKey: key,
+              },
+              AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+            ),
+          );
+    } finally {
+      controllers.current.delete(key);
+    }
+    const { id } = initial;
     const path = "transfers/" + id;
-    session.signal.throwIfAborted();
+    signal.throwIfAborted();
     if (controllers.current.has(id))
       throw new DOMException("Already uploading", "AbortError");
-    const ctl = new AbortController();
     controllers.current.set(id, ctl);
     originals.current.set(id, file);
     const transfer = job ?? {
@@ -560,30 +554,19 @@ export function useTransfers(
     report(job?.offset ?? 0);
     let updated: Job[];
     try {
-      let offset = job
-        ? Number(
-            (
-              await request(path, { method: "HEAD", signal: ctl.signal })
-            ).headers.get("upload-offset"),
-          )
-        : 0;
-      while (offset < file.size) {
-        const end = Math.min(offset + 4 * 1024 * 1024, file.size);
-        await sendChunk(
-          path,
-          file.slice(offset, end),
-          offset,
-          ctl.signal,
-          report,
-        );
-        offset = end;
-        report(offset);
-      }
+      await sendFile(scheduler, path, file, initial.offset, signal, report);
       originals.current.delete(id);
       reload();
+      // The upload is confirmed. A lost history response needs only another
+      // read, never another upload.
+      updated = await scheduler.retry(signal, () =>
+        update(AbortSignal.any([signal, AbortSignal.timeout(30000)])),
+      );
+    } catch (error) {
+      if (!session.signal.aborted) await update().catch(fail);
+      throw error;
     } finally {
       controllers.current.delete(id);
-      updated = await update();
     }
     return (
       updated
@@ -816,6 +799,8 @@ export function useTransfers(
       )}
     </>
   );
-  const toast = queue.length ? <UploadToast items={queue} /> : null;
+  const toast = queue.length ? (
+    <UploadToast items={queue} reconnecting={reconnecting} />
+  ) : null;
   return { panel, active, summary, start, copy, toast, limit, changeLimit };
 }

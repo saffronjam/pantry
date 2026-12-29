@@ -1,4 +1,5 @@
 import { permissions } from "./permissions.mjs";
+import { uploadRecovery } from "./upload-recovery.mjs";
 import { transferQueue } from "./transfer-queue.mjs";
 import { checkShellUpdate } from "./upgrade.mjs";
 import { downloads } from "./downloads.mjs";
@@ -1224,7 +1225,7 @@ try {
   await btn("Open Bakery.json").waitFor();
   const payload = Buffer.alloc(10 * 1024 * 1024, 65);
   let hold = true;
-  await p.route("**/api/v1/transfers/*", async (r) => {
+  const holdChunk = async (r) => {
     if (
       r.request().method() === "PATCH" &&
       hold &&
@@ -1233,7 +1234,8 @@ try {
       while (hold) await Bun.sleep(30);
     }
     await r.continue().catch(() => {});
-  });
+  };
+  await p.route("**/api/v1/transfers/*", holdChunk);
   await p.locator('input[type="file"][multiple]').setInputFiles({
     name: "Field recording.wav",
     mimeType: "audio/wav",
@@ -1349,9 +1351,11 @@ try {
   hold = false;
   await uploadToast.waitFor({ state: "detached" });
   await p.getByText("Uploaded 3 files").waitFor();
+  await p.unroute("**/api/v1/transfers/*", holdChunk);
   console.log(
     "Upload toast, pause, expandable batch and byte-weighted progress passed",
   );
+  await uploadRecovery({ p, call, click, btn, chooseFiles, myFiles });
   await identityPreviews({ dir, p, click, btn, shot, call, setTheme });
   await click("Settings");
   await p.getByRole("menuitem", { name: "Account settings" }).click();

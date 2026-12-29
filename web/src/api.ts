@@ -27,6 +27,14 @@ export async function signOut() {
   await api("logout", {});
   expired();
 }
+export class RequestError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 export async function request(url: string, init: RequestInit = {}) {
   const res = await fetch(base + url, {
     ...init,
@@ -36,7 +44,10 @@ export async function request(url: string, init: RequestInit = {}) {
   if (!res.ok) {
     if (res.status === 401 && !url.startsWith("auth/")) expired();
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || "Request failed (" + res.status + ")");
+    throw new RequestError(
+      res.status,
+      data.error || "Request failed (" + res.status + ")",
+    );
   }
   return res;
 }

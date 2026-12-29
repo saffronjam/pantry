@@ -38,9 +38,12 @@ async fn save(
     Ok(Json(json!({"concurrentUploads":limit})))
 }
 
-// A permit covers a chunk from the first body read through the write. A
-// paused upload or a browser that disappears between chunks holds no slot.
+// A permit covers receiving a chunk and waiting for the writer. Once a
+// write starts the next body can arrive, even with a limit of one.
 pub struct Uploads {
+    // SQLite keeps only durable offsets. Buffered progress belongs to this
+    // process and must disappear on restart, even if a longer file survives.
+    received: Mutex<HashMap<String, u64>>,
     counts: Mutex<Counts>,
     ready: Notify,
 }
@@ -60,9 +63,28 @@ impl Uploads {
             |row| row.get(0),
         )?;
         Ok(Self {
+            received: Mutex::default(),
             counts: Mutex::new(Counts { limit, active: 0 }),
             ready: Notify::new(),
         })
+    }
+
+    pub fn offset(&self, id: &str, durable: u64) -> u64 {
+        self.received
+            .lock()
+            .unwrap()
+            .get(id)
+            .copied()
+            .unwrap_or(durable)
+            .max(durable)
+    }
+
+    pub fn buffered(&self, id: &str, offset: u64) {
+        self.received.lock().unwrap().insert(id.to_owned(), offset);
+    }
+
+    pub fn forget(&self, id: &str) {
+        self.received.lock().unwrap().remove(id);
     }
 
     pub fn limit(&self) -> u8 {
