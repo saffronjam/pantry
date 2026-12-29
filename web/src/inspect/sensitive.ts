@@ -24,6 +24,10 @@ export function protectedFile(item: Pick<Entry, "name" | "id">) {
 }
 
 export function sensitiveText(text: string) {
+  if (
+    /-----BEGIN AGE ENCRYPTED FILE-----|^age-encryption\.org\/v1\n/m.test(text)
+  )
+    return true;
   return /-----BEGIN [^\r\n-]*(?:KEY|CERTIFICATE|CERTIFICATE REQUEST|PKCS7|PKCS12|PGP MESSAGE)|openssh-key-v1|PuTTY-User-Key-File-|(?:^|\s)(?:sk-)?(?:ssh-(?:rsa|dss|ed25519)|ecdsa-sha2-[\w-]+)(?:@openssh\.com)?\s+AAAA|(?:^|[\s"{',])(?:private[_-]?key|client[_-]?secret|(?:access[_-]?|refresh[_-]?)?token|api[_-]?key|aws_secret_access_key|password)["']?\s*[:=]\s*\S/i.test(
     text,
   );

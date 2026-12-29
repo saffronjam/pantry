@@ -6,6 +6,7 @@ import { Loading } from "../loading";
 import { InspectorBar, InspectorPanel } from "./panel";
 
 type Block = {
+  kind?: "age";
   title: string;
   fields: [string, string][];
   from?: number;
@@ -57,7 +58,12 @@ function Details({ block }: { block: Block }) {
   const { title, from, until, names, fields } = block;
   const certificate = from !== undefined && until !== undefined;
   const expired = certificate && Date.now() / 1000 > until;
-  const Icon = certificate || title.includes("request") ? Shield : Key;
+  const Icon =
+    block.kind === "age"
+      ? Lock
+      : certificate || title.includes("request")
+        ? Shield
+        : Key;
   return (
     <article className="identity-block">
       <header>

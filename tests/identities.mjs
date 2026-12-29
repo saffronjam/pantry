@@ -77,6 +77,12 @@ export async function identityPreviews({
   writeFileSync(cwd + "/mixed.pem", cert + key);
   writeFileSync(cwd + "/notes.txt", key);
   writeFileSync(cwd + "/.env", "TOKEN=synthetic-secret");
+  const age = Buffer.from("age-encryption.org/v1\n-> example\n\0test-payload");
+  writeFileSync(cwd + "/binary.age", age);
+  writeFileSync(
+    cwd + "/armored.age",
+    `-----BEGIN AGE ENCRYPTED FILE-----\n${age.toString("base64")}\n-----END AGE ENCRYPTED FILE-----\n`,
+  );
   writeFileSync(
     cwd + "/bad.key",
     "-----BEGIN PRIVATE KEY-----\nmalformed-test-key",
@@ -86,7 +92,7 @@ export async function identityPreviews({
     const u = new URL(r.url());
     if (
       u.pathname === "/api/v1/content" &&
-      /\/(service\.key|mixed\.pem|id_ed25519|bad\.key|\.env)$/.test(
+      /\/(service\.key|mixed\.pem|id_ed25519|bad\.key|\.env|armored\.age|binary\.age)$/.test(
         u.searchParams.get("path"),
       )
     )
@@ -182,6 +188,42 @@ export async function identityPreviews({
   await open("service.csr");
   await container.getByText("Certificate signing request").waitFor();
   await close();
+  for (const [name, encoding] of [
+    ["armored.age", "ASCII armor"],
+    ["binary.age", "Binary"],
+  ]) {
+    if (name === "binary.age") {
+      const release = Promise.withResolvers();
+      await p.route(
+        "**/api/v1/inspect?*",
+        async (route) => {
+          await release.promise;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      await click("Open " + name);
+      try {
+        await p.getByText("Reading details…").waitFor();
+      } finally {
+        release.resolve();
+      }
+    } else {
+      await open(name);
+    }
+    await container
+      .getByRole("heading", { name: "Encrypted with age" })
+      .waitFor();
+    assert.deepEqual(await container.locator("dd").allTextContents(), [
+      "age v1",
+      encoding,
+    ]);
+    assert.equal(await btn("Details").getAttribute("aria-pressed"), "true");
+    await btn("Reveal").waitFor();
+    assert.equal(privateContent.length, 0);
+    if (name === "armored.age") await shot("age");
+    await close();
+  }
   for (const name of ["id_ed25519", "id_ed25519.pub"]) {
     await open(name);
     await container.getByText(fingerprint, { exact: true }).waitFor();

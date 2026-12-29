@@ -218,7 +218,46 @@ fn pem_block(block: &str) -> Option<Value> {
     Some(json!({"title":title,"fields":[["Format","PEM header"]]}))
 }
 
+// age uses a binary envelope or a PEM-style wrapper. Check only the version
+// line, even when the file is larger than the inspection limit.
+fn age_summary(bytes: &[u8]) -> Option<Value> {
+    const HEADER: &[u8] = b"age-encryption.org/v1\n";
+    let binary = bytes.starts_with(HEADER);
+    if !binary {
+        let body = bytes
+            .trim_ascii_start()
+            .strip_prefix(b"-----BEGIN AGE ENCRYPTED FILE-----")?;
+        let body = body
+            .strip_prefix(b"\r")
+            .unwrap_or(body)
+            .strip_prefix(b"\n")?;
+        // Decode just enough complete base64 groups to cover the header.
+        const GROUPS: usize = HEADER.len().div_ceil(3);
+        let prefix = body.get(..GROUPS * 4)?;
+        let mut decoded = [0; GROUPS * 3];
+        if !Base64::decode(prefix, &mut decoded)
+            .ok()?
+            .starts_with(HEADER)
+        {
+            return None;
+        }
+    }
+    let encoding = if binary { "Binary" } else { "ASCII armor" };
+    Some(json!({
+        "blocks": [{
+            "kind": "age",
+            "title": "Encrypted with age",
+            "fields": [["Format", "age v1"], ["Encoding", encoding]]
+        }],
+        "binary": binary,
+        "limited": false
+    }))
+}
+
 fn parse(bytes: &[u8]) -> Value {
+    if let Some(info) = age_summary(bytes) {
+        return info;
+    }
     let text = std::str::from_utf8(bytes)
         .ok()
         .filter(|s| !s.contains('\0'));
@@ -257,6 +296,36 @@ fn parse(bytes: &[u8]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn age_previews_identify_the_header_without_exposing_the_payload() {
+        let binary = b"age-encryption.org/v1\n-> example\nprivate-marker\n\xff";
+        let encoded = Base64::encode_string(binary);
+        let armor = format!(
+            "-----BEGIN AGE ENCRYPTED FILE-----\n{encoded}\n-----END AGE ENCRYPTED FILE-----\n"
+        );
+        for (bytes, is_binary) in [
+            (armor.as_bytes(), false),
+            (armor.replace('\n', "\r\n").as_bytes(), false),
+            (binary.as_slice(), true),
+        ] {
+            let summary = parse(bytes);
+            assert_eq!(summary["blocks"][0]["title"], "Encrypted with age");
+            assert_eq!(summary["binary"], is_binary);
+            assert!(!summary.to_string().contains("private-marker"));
+            assert!(!summary.to_string().contains(&encoded));
+        }
+        let mut large = binary.to_vec();
+        large.resize(LIMIT + 1, 0);
+        assert_eq!(parse(&large), parse(binary));
+        assert_eq!(
+            parse(b"age-encryption.org/v1-example\n")["blocks"],
+            json!([])
+        );
+        let fake =
+            b"-----BEGIN AGE ENCRYPTED FILE-----\nbm90IGFnZQ==\n-----END AGE ENCRYPTED FILE-----\n";
+        assert_ne!(parse(fake)["blocks"][0]["title"], "Encrypted with age");
+    }
 
     #[test]
     fn bounded_summaries_do_not_echo_malformed_material() {
