@@ -30,19 +30,20 @@ pub(super) async fn change(
         if !meta.is_dir() {
             return Err(BAD);
         }
-        if metadata_version(&meta) != q.version {
-            return Err(Error(
-                StatusCode::PRECONDITION_FAILED,
-                "Folder changed. Close this window and reopen permissions.",
-            ));
-        }
         if meta.uid() != rustix::process::geteuid().as_raw() {
             return Err(Error(
                 StatusCode::FORBIDDEN,
                 "Pantry does not own this folder.",
             ));
         }
+        // A stale edit must still consume its one-time verification.
         u.fresh(&app.db())?;
+        if metadata_version(&meta) != q.version {
+            return Err(Error(
+                StatusCode::PRECONDITION_FAILED,
+                "Folder changed. Close this window and reopen permissions.",
+            ));
+        }
         if q.recursive {
             apply_contents(&folder, q.mode, 0)
                 .and_then(|_| set_mode(&folder, q.mode, 0o777))

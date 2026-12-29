@@ -112,6 +112,11 @@ export async function permissions({ p, btn, click, dir, call, shot }) {
     .waitFor();
   assert.deepEqual(modes(), [0o750, 0o755, 0o644]);
   await click("Cancel");
+  // Verification for a stale edit cannot approve a different operation.
+  const reuse = await call(p, "server-settings", "POST", {
+    defaultPermissions: { source: "parent" },
+  });
+  assert.equal(reuse.status, 428);
   console.log(
     "Folder permissions, delayed save, recursive access and stale edits passed",
   );
