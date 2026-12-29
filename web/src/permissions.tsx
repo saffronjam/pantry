@@ -80,11 +80,9 @@ export function PermissionEditor({
         {!item && (
           <label className="flex items-center gap-2 text-sm muted">
             Files
-            <input
-              className="field"
-              readOnly
-              value={invalid ? "" : octal(mode & 0o666)}
-            />
+            <output className="field">
+              {invalid ? "" : octal(mode & 0o666)}
+            </output>
           </label>
         )}
       </div>

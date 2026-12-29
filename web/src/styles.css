@@ -1862,12 +1862,15 @@ h1 {
   flex: 1;
   min-width: 0;
 }
-.default-modes .field:read-only {
+.default-modes output.field {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
   background: var(--surface);
   border-color: var(--edge);
   color: var(--secondary);
-  cursor: text;
-  box-shadow: none;
+  cursor: default;
+  user-select: none;
 }
 .upload-limit span {
   display: grid;
@@ -2611,10 +2614,12 @@ body:has(.drag-preview) .app * {
   font: 550 15px var(--mono);
   letter-spacing: 0.06em;
 }
-.permissions .field[aria-invalid="true"] {
-  border-color: #dc3d45;
+.permissions .field:focus {
   outline: none;
   box-shadow: none;
+}
+.permissions .field[aria-invalid="true"] {
+  border-color: #dc3d45;
 }
 .permissions .field[aria-invalid="true"]:focus {
   box-shadow: inset 0 0 0 1px #dc3d45;

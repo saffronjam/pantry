@@ -5,7 +5,7 @@ import { start, stop } from "./fixture.mjs";
 export async function creationPermissions({ p, btn, click, dir, call, shot }) {
   const settings = p.getByRole("dialog", { name: "Server settings" });
   const digits = settings.getByLabel("Octal mode");
-  const fileMode = settings.getByRole("textbox", { name: "Files" });
+  const fileMode = settings.getByRole("status", { name: "Files" });
   const mode = (path) => statSync(dir + "/" + path).mode & 0o777;
   const get = async () => (await call(p, "server-settings")).data;
   const post = (body) => call(p, "server-settings", "POST", body);
@@ -63,8 +63,30 @@ export async function creationPermissions({ p, btn, click, dir, call, shot }) {
   await open();
   assert(await settings.getByRole("radio", { name: "Static" }).isChecked());
   assert.equal(await digits.inputValue(), "750");
-  assert.equal(await fileMode.inputValue(), "640");
-  assert(await fileMode.evaluate((el) => el.readOnly));
+  await digits.click();
+  assert.equal(
+    await digits.evaluate((el) => getComputedStyle(el).outlineStyle),
+    "none",
+  );
+  assert.equal(
+    await digits.evaluate((el) => getComputedStyle(el).boxShadow),
+    "none",
+  );
+  await shot("focused-mode");
+  await fileMode.dblclick();
+  assert.equal(await fileMode.evaluate((el) => el.matches(":focus")), false);
+  assert.equal(await p.evaluate(() => getSelection().toString()), "");
+  assert.equal(
+    await fileMode.evaluate((el) => getComputedStyle(el).cursor),
+    "default",
+  );
+  await digits.press("Tab");
+  assert(
+    await settings
+      .getByLabel("Owner read")
+      .evaluate((el) => el.matches(":focus")),
+  );
+  assert.equal(await fileMode.textContent(), "640");
   const initialHeight = (await settings.boundingBox()).height;
   for (const invalid of ["888", "077", "70"]) {
     await digits.fill(invalid);
@@ -72,18 +94,18 @@ export async function creationPermissions({ p, btn, click, dir, call, shot }) {
     assert.equal(await digits.getAttribute("aria-invalid"), "true");
     assert.equal(await settings.getByRole("alert").count(), 0);
     assert.equal((await settings.boundingBox()).height, initialHeight);
-    assert.equal(await fileMode.inputValue(), "");
+    assert.equal(await fileMode.textContent(), "");
   }
   await shot("invalid-mode");
   await digits.fill("755");
-  assert.equal(await fileMode.inputValue(), "644");
+  assert.equal(await fileMode.textContent(), "644");
   await digits.fill("770");
   assert.equal(await digits.getAttribute("aria-invalid"), "false");
-  assert.equal(await fileMode.inputValue(), "660");
+  assert.equal(await fileMode.textContent(), "660");
   await settings.getByLabel("Others read").check();
   await settings.getByLabel("Others enter").check();
   assert.equal(await digits.inputValue(), "775");
-  assert.equal(await fileMode.inputValue(), "664");
+  assert.equal(await fileMode.textContent(), "664");
   await shot("static");
   await p.setViewportSize({ width: 320, height: 560 });
   assert(
