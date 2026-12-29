@@ -236,11 +236,13 @@ export function Modal({
   title,
   close,
   busy = false,
+  focusTitle = false,
   children,
 }: {
   title: string;
   close: () => void;
   busy?: boolean;
+  focusTitle?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -267,7 +269,11 @@ export function Modal({
           }}
         >
           <header className="mb-5 flex items-center justify-between">
-            <Dialog.Title className="font-semibold text-lg">
+            <Dialog.Title
+              className="font-semibold text-lg"
+              tabIndex={focusTitle ? -1 : undefined}
+              data-initial-focus={focusTitle || undefined}
+            >
               {title}
             </Dialog.Title>
             <Dialog.Close asChild>

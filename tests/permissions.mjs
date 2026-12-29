@@ -43,6 +43,12 @@ export async function permissions({ p, btn, click, dir, call, shot }) {
   await btn("Open On disk").click({ button: "right" });
   await edit();
   assert.equal(await mode.inputValue(), "750");
+  assert(
+    await dialog
+      .getByRole("heading", { name: "Edit permissions" })
+      .evaluate((el) => el === document.activeElement),
+  );
+  assert(await mode.evaluate((el) => el.selectionStart === el.selectionEnd));
   assert(await save.isDisabled());
   await dialog.getByLabel("Others read").check();
   await dialog.getByLabel("Others enter").check();

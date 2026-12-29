@@ -60,7 +60,7 @@ export function Permissions({
     }
   }
   return (
-    <Modal title="Edit permissions" close={close} busy={saving}>
+    <Modal title="Edit permissions" close={close} busy={saving} focusTitle>
       <form
         className="permissions"
         aria-busy={saving}
