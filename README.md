@@ -8,7 +8,7 @@
 
 On Linux with Rust, Bun 1.5.0 and Just, run `just dev` from a checkout of this repository.
 
-- **First sign-in** — Open [Pantry on localhost](http://localhost:4174/setup), enter the enrollment key printed in your terminal and register a passkey.
+- **First sign-in** — Run `PANTRY_CONFIG=.local/pantry.toml target/debug/pantry reissue` in a second terminal. Enter the key at [Pantry on localhost](http://localhost:4174/setup) and register a passkey.
 - **Your files** — Add files to `.local/media` or point `.local/pantry.toml` at the folders you want to share.
 - **On your network** — Choose a permanent HTTPS address before setting up Pantry. Passkeys belong to that site.
 

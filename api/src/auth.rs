@@ -16,7 +16,7 @@ pub fn private() -> Router<App> {
         .route("/logout", post(logout))
         .route("/account", post(change))
 }
-// A NULL setup hash is the durable marker that initial enrollment is closed.
+// An empty hash waits for reissue. NULL permanently closes enrollment.
 fn issue(db: &Connection) -> anyhow::Result<String> {
     let key = token();
     anyhow::ensure!(db.execute("UPDATE instance SET setup=?1,expires=?2 WHERE setup IS NOT NULL AND NOT EXISTS(SELECT 1 FROM users)",params![hash(&key),now()+900])?==1,"Setup already closed");
@@ -28,8 +28,11 @@ pub fn init(db: &mut Connection, origin: &str) -> anyhow::Result<()> {
     anyhow::ensure!(version <= 2, "Database requires a newer version of Pantry");
     tx.execute_batch(include_str!("schema.sql"))?;
     settings::init(&tx)?;
-    let initial = tx.execute("INSERT OR IGNORE INTO instance VALUES(1,?1,'',0)", [origin])? == 1;
-    let old: String = tx.query_row("SELECT origin FROM instance", [], |r| r.get(0))?;
+    tx.execute("INSERT OR IGNORE INTO instance VALUES(1,?1,'',0)", [origin])?;
+    let (old, setup_open): (String, bool) =
+        tx.query_row("SELECT origin, setup IS NOT NULL FROM instance", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
     anyhow::ensure!(old == origin, "Origin differs from initialized instance");
     if version < 2 {
         // Existing sessions do not record how the user signed in.
@@ -37,15 +40,16 @@ pub fn init(db: &mut Connection, origin: &str) -> anyhow::Result<()> {
             "DROP TABLE IF EXISTS pending; DELETE FROM sessions; PRAGMA user_version=2;",
         )?;
     }
-    let key = if initial { Some(issue(&tx)?) } else { None };
     tx.execute(
         "DELETE FROM sessions WHERE touched<=?1 OR created<=?2",
         params![now() - 86400, now() - 604800],
     )?;
 
     tx.commit()?;
-    if let Some(key) = key {
-        println!("Initial setup at {origin}/setup\nEnrollment key (15 minutes): {key}")
+    if setup_open {
+        println!(
+            "Initial setup at {origin}/setup\nRun 'pantry reissue' in a private terminal to get an enrollment key."
+        );
     }
     Ok(())
 }
@@ -665,6 +669,19 @@ mod tests {
         db
     }
     #[test]
+    fn setup_waits_for_an_explicit_key_request() {
+        let mut db = db();
+        let waiting = |db: &Connection| {
+            db.query_row("SELECT setup='' AND expires=0 FROM instance", [], |r| {
+                r.get::<_, bool>(0)
+            })
+            .unwrap()
+        };
+        assert!(waiting(&db));
+        init(&mut db, "https://pantry.example").unwrap();
+        assert!(waiting(&db));
+    }
+    #[test]
     fn initial_setup_survives_restart_and_never_automatically_reopens() {
         let mut db = db();
         let first = issue(&db).unwrap();
@@ -785,6 +802,7 @@ mod tests {
     #[test]
     fn backup_does_not_restore_enrollment_or_sessions() {
         let mut db = db();
+        issue(&db).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("backup.db");
         command(&mut db, &["backup".into(), dest.to_str().unwrap().into()]).unwrap();

@@ -9,6 +9,7 @@ import {
   cleanup,
   cli,
   recovery,
+  reissue,
   device,
   dir,
   errors,
@@ -156,7 +157,7 @@ const call = (pg, path, method = "GET", body, extra = {}) =>
   );
 try {
   await checkShellUpdate(await device());
-  const key = await start(true);
+  await start(true);
   await p.goto(url);
   await p.getByLabel("Username").waitFor();
   await shot("setup");
@@ -176,11 +177,25 @@ try {
   assert.equal((await call(p, "archives", "POST", [])).status, 401);
   assert.equal((await call(p, "permissions", "POST", {})).status, 401);
   assert.equal((await p.request.get(url + "/enroll")).status(), 404);
+  const previous = reissue();
+  const key = reissue();
+  assert.equal(
+    (
+      await call(p, "auth/start", "POST", {
+        kind: "setup",
+        name: "alex",
+        key: previous,
+        label: "Desktop",
+      })
+    ).status,
+    403,
+  );
   await p.getByLabel("First administrator enrollment key").fill(key);
   await p.getByLabel("Username").fill("alex");
   await p.getByLabel("Passkey name").fill("Desktop");
   await click("Create passkey");
   await btn("Sign in with passkey").waitFor();
+  assert.notEqual(cli("reissue").exitCode, 0);
   assert.equal(
     (await p.locator(".login-card form").innerText()).trim(),
     "Sign in with passkey",

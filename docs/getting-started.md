@@ -4,12 +4,13 @@ Run `just dev` for a local instance or follow [Self-hosting](self-hosting.md) fo
 
 ## Create the first account
 
-1. Open the setup address printed by Pantry on its first start.
-2. Enter the enrollment key, choose a username and give your passkey a name such as “Laptop”.
-3. Complete the passkey prompt, then choose **Sign in with passkey**. Your device offers the accounts it recognizes for Pantry.
-4. Open **Settings → Account settings** and add a second passkey on a different device for recovery.
+1. Start Pantry and wait for it to be ready. Open the setup address printed by the server.
+2. In a private terminal on the server, run `pantry reissue` with the same configuration. For `just dev`, run `PANTRY_CONFIG=.local/pantry.toml target/debug/pantry reissue` in a second terminal.
+3. Enter the enrollment key, choose a username and give your passkey a name such as “Laptop”.
+4. Complete the passkey prompt, then choose **Sign in with passkey**. Your device offers the accounts it recognizes for Pantry.
+5. Open **Settings → Account settings** and add a second passkey on a different device for recovery.
 
-The key expires after 15 minutes. A restart does not print another one. Before the first account exists, run `pantry reissue` against the same configuration to replace it. For local development, use `PANTRY_CONFIG=.local/pantry.toml target/debug/pantry reissue`. Once the first passkey is registered, setup closes.
+Only the command prints the key. It expires after 15 minutes. Running the command again immediately replaces the previous key. Restarting Pantry leaves the expiry unchanged. Once the first passkey is registered, setup closes and the command can no longer issue keys.
 
 ## Sign in
 

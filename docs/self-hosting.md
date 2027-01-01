@@ -57,11 +57,20 @@ podman run --rm --name pantry --read-only --cap-drop=ALL \
 
 The `Z` mounts relabel these example directories for private container use on SELinux. Review labels separately before mounting existing shared data.
 
-Terminate HTTPS at your reverse proxy, preserve the original Host header and restrict access to your network. Keep the backend port private. Allow range requests and 4 MiB upload chunks. Use `GET /health` for readiness. Limit access to the first startup logs and [create the first account](getting-started.md).
+Terminate HTTPS at your reverse proxy, preserve the original Host header and restrict access to your network. Keep the backend port private. Allow range requests and 4 MiB upload chunks. Use `GET /health` for readiness.
 
 The browser can send one chunk ahead while Pantry writes the previous chunk. Pantry saves a checkpoint every 64 MiB by syncing the staging file before recording its offset in SQLite. It also syncs the last chunk before making the file visible. If Pantry restarts, uploads resume from the last saved checkpoint. No filesystem-specific configuration is required.
 
 For Kubernetes, use [the base](../deploy/kubernetes/base) in an overlay. Supply the `pantry-config` ConfigMap with a `pantry.toml` entry, bind the location volumes, ensure UID 1000 can write the data volume and configure ingress, image access and backups. Keep one replica with Recreate updates.
+
+## First account
+
+Once Pantry is ready, request a key in a private terminal and [create the first account](getting-started.md#create-the-first-account) within 15 minutes.
+
+- Podman — `podman exec pantry pantry reissue`
+- Kubernetes — `kubectl exec deployment/pantry -c pantry -- pantry reissue` in the Pantry namespace
+
+If you upgraded before completing setup, run the command to replace any key that an earlier version printed in the logs.
 
 ## Thumbnails
 

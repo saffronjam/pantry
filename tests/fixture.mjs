@@ -57,7 +57,7 @@ export async function recovery(user) {
   }
 }
 
-export async function start(fresh) {
+export async function start(setupOpen) {
   server = Bun.spawn([pantry], {
     env,
     stdout: "pipe",
@@ -69,8 +69,17 @@ export async function start(fresh) {
     if (out.includes("Pantry ready")) break;
   }
   assert(out.includes("Pantry ready"));
-  const key = out.match(/minutes\): (\w+)/)?.[1];
-  assert.equal(!!key, fresh);
+  assert(!/[a-zA-Z0-9]{48}/.test(out), "Startup exposed a possible key");
+  assert.equal(out.includes("pantry reissue"), setupOpen);
+}
+
+export function reissue() {
+  const result = cli("reissue");
+  assert.equal(result.exitCode, 0);
+  const key = result.stdout
+    .toString()
+    .match(/^Enrollment key \(15 minutes\): (\w{48})\n$/)?.[1];
+  assert(key, "Expected a 15-minute enrollment key from the CLI");
   return key;
 }
 const browser = await chromium.launch({

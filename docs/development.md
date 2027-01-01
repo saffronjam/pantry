@@ -8,7 +8,7 @@ cd pantry
 just dev
 ```
 
-Open [localhost:4174](http://localhost:4174). The first run creates isolated media, backup and database directories in `.local`. Edit `.local/pantry.toml` to configure them. Run `just dev` again after changing the frontend.
+Open [localhost:4174](http://localhost:4174). For [first-time setup](getting-started.md#create-the-first-account), run `PANTRY_CONFIG=.local/pantry.toml target/debug/pantry reissue` in a second terminal. The first run creates isolated media, backup and database directories in `.local`. Edit `.local/pantry.toml` to configure them. Run `just dev` again after changing the frontend.
 
 For video thumbnails, install FFmpeg with the `fd:` input protocol. The browser test also needs FFmpeg with the libvpx encoder to create its MKV sample. The container includes FFmpeg. Install OpenSSL and `ssh-keygen` on the test host for temporary certificate and SSH fixtures.
 

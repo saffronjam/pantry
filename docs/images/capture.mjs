@@ -4,6 +4,7 @@ import {
   device,
   dir,
   errors,
+  reissue,
   start,
   url,
 } from "../../tests/fixture.mjs";
@@ -48,7 +49,8 @@ try {
     utimesSync(media + name, time, time);
   }
 
-  const key = await start(true);
+  await start(true);
+  const key = reissue();
   const page = await device({
     viewport: { width: 1200, height: 844 },
     deviceScaleFactor: 2,
